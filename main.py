@@ -1,4 +1,4 @@
-import asyncio
+\import asyncio
 import json
 import logging
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from pyrogram import Client, filters
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
 from pyrogram.errors import FloodWait
 
 # ---------------------------------------------------------
@@ -908,8 +908,27 @@ async def quiz_cmd(_, message):
 async def main():
     init_db()
     await app.start()
+
+    # Telegram ke slash-command menu (/) mein commands register karein.
+    command_list = [
+        BotCommand("start", "बॉट शुरू करें"),
+        BotCommand("help", "सभी कमांड और उनका उपयोग देखें"),
+        BotCommand("commands", "सभी कमांड की सूची देखें"),
+        BotCommand("subjects", "सभी विषय देखें"),
+        BotCommand("chapters", "विषय और अध्याय चुनें"),
+        BotCommand("theory", "अध्याय की थ्योरी पढ़ें"),
+        BotCommand("quiz", "अभ्यास क्विज शुरू करें"),
+        BotCommand("groupquiz", "ग्रुप में लाइव क्विज शुरू करें (Admin)"),
+        BotCommand("quizstop", "लाइव क्विज रोकें (Admin)"),
+        BotCommand("quizresult", "लाइव क्विज का रिजल्ट देखें (Admin)"),
+        BotCommand("leaderboard", "टॉप 10 रैंकिंग देखें"),
+        BotCommand("mystats", "अपना स्कोर और प्रगति देखें"),
+    ]
+    await app.set_bot_commands(command_list)
+
     me = await app.get_me()
     log.info("Pandey Quiz Bot started as @%s", me.username)
+    log.info("Registered %d Telegram slash commands", len(command_list))
     log.info("Group live quiz enabled: timer auto-advances questions")
     await asyncio.Event().wait()
 
