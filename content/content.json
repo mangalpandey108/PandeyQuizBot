@@ -1,0 +1,207 @@
+{
+  "gk_gs": {
+    "name": "सामान्य ज्ञान एवं सामान्य अध्ययन",
+    "chapters": [
+      {
+        "id": "indian_constitution",
+        "name": "भारतीय संविधान: परिचय",
+        "theory": "भारतीय संविधान देश का सर्वोच्च कानून है। संविधान सभा ने इसे 26 नवंबर 1949 को अंगीकृत किया और यह 26 जनवरी 1950 को लागू हुआ। संविधान शासन की संरचना, नागरिकों के अधिकारों और राज्य के कर्तव्यों का निर्धारण करता है।",
+        "questions": [
+          {
+            "q": "भारतीय संविधान कब लागू हुआ?",
+            "options": [
+              "15 अगस्त 1947",
+              "26 जनवरी 1950",
+              "26 नवंबर 1949",
+              "2 अक्टूबर 1950"
+            ],
+            "answer": 1,
+            "explanation": "संविधान 26 नवंबर 1949 को अंगीकृत हुआ और 26 जनवरी 1950 को लागू हुआ।"
+          },
+          {
+            "q": "भारतीय संविधान सभा के स्थायी अध्यक्ष कौन थे?",
+            "options": [
+              "डॉ. राजेंद्र प्रसाद",
+              "डॉ. भीमराव आंबेडकर",
+              "जवाहरलाल नेहरू",
+              "सरदार पटेल"
+            ],
+            "answer": 0,
+            "explanation": "डॉ. राजेंद्र प्रसाद संविधान सभा के स्थायी अध्यक्ष थे।"
+          }
+        ]
+      }
+    ]
+  },
+  "hindi_grammar": {
+    "name": "हिंदी व्याकरण",
+    "chapters": [
+      {
+        "id": "sandhi",
+        "name": "संधि",
+        "theory": "दो वर्णों के मेल से होने वाले विकार को संधि कहते हैं। संधि के मुख्य भेद स्वर संधि, व्यंजन संधि और विसर्ग संधि हैं। उदाहरण: विद्या + आलय = विद्यालय (दीर्घ स्वर संधि)।",
+        "questions": [
+          {
+            "q": "‘विद्यालय’ का सही संधि-विच्छेद क्या है?",
+            "options": [
+              "विद्या + आलय",
+              "विद् + यालय",
+              "विद्या + लय",
+              "वि + द्यालय"
+            ],
+            "answer": 0,
+            "explanation": "विद्या + आलय के मेल से विद्यालय बनता है।"
+          },
+          {
+            "q": "संधि के मुख्य कितने भेद माने जाते हैं?",
+            "options": [
+              "दो",
+              "तीन",
+              "चार",
+              "पाँच"
+            ],
+            "answer": 1,
+            "explanation": "संधि के तीन मुख्य भेद हैं—स्वर, व्यंजन और विसर्ग।"
+          }
+        ]
+      }
+    ]
+  },
+  "english_grammar": {
+    "name": "English Grammar",
+    "chapters": [
+      {
+        "id": "parts_of_speech",
+        "name": "Parts of Speech",
+        "theory": "Words are classified by their function in a sentence. The traditional eight parts of speech are noun, pronoun, verb, adjective, adverb, preposition, conjunction and interjection.",
+        "questions": [
+          {
+            "q": "Which part of speech names a person, place, thing, or idea?",
+            "options": [
+              "Verb",
+              "Noun",
+              "Adverb",
+              "Preposition"
+            ],
+            "answer": 1,
+            "explanation": "A noun names a person, place, thing, or idea."
+          },
+          {
+            "q": "Identify the adjective: 'She wore a beautiful dress.'",
+            "options": [
+              "She",
+              "wore",
+              "beautiful",
+              "dress"
+            ],
+            "answer": 2,
+            "explanation": "'Beautiful' describes the noun 'dress', so it is an adjective."
+          }
+        ]
+      }
+    ]
+  },
+  "math": {
+    "name": "गणित",
+    "chapters": [
+      {
+        "id": "percentage",
+        "name": "प्रतिशत",
+        "theory": "प्रतिशत का अर्थ है प्रति सौ। प्रतिशत = (भाग / कुल) × 100। उदाहरण: 200 का 25% = 200 × 25/100 = 50।",
+        "questions": [
+          {
+            "q": "200 का 25% कितना होगा?",
+            "options": [
+              "25",
+              "40",
+              "50",
+              "75"
+            ],
+            "answer": 2,
+            "explanation": "200 × 25/100 = 50।"
+          }
+        ]
+      }
+    ]
+  },
+  "reasoning": {
+    "name": "Reasoning",
+    "chapters": [
+      {
+        "id": "number_series",
+        "name": "Number Series",
+        "theory": "Number series में संख्याओं के बीच पैटर्न या नियम पहचानकर अगली संख्या ज्ञात की जाती है। अंतर, गुणा, भाग और वैकल्पिक पैटर्न जाँचें।",
+        "questions": [
+          {
+            "q": "श्रृंखला पूरी करें: 2, 4, 6, 8, __",
+            "options": [
+              "9",
+              "10",
+              "11",
+              "12"
+            ],
+            "answer": 1,
+            "explanation": "हर बार 2 जोड़ा जा रहा है, इसलिए अगली संख्या 10 है।"
+          }
+        ]
+      }
+    ]
+  },
+  "science": {
+    "name": "सामान्य विज्ञान",
+    "chapters": [
+      {
+        "id": "physics_units",
+        "name": "भौतिक विज्ञान: मात्रक",
+        "theory": "भौतिक राशियों को मापने के लिए मात्रकों का उपयोग किया जाता है। बल का SI मात्रक न्यूटन, कार्य का जूल और शक्ति का वाट है।",
+        "questions": [
+          {
+            "q": "बल का SI मात्रक क्या है?",
+            "options": [
+              "जूल",
+              "न्यूटन",
+              "वाट",
+              "पास्कल"
+            ],
+            "answer": 1,
+            "explanation": "बल का SI मात्रक न्यूटन (N) है।"
+          }
+        ]
+      }
+    ]
+  },
+  "computer": {
+    "name": "कंप्यूटर",
+    "chapters": [
+      {
+        "id": "basics",
+        "name": "कंप्यूटर की मूल बातें",
+        "theory": "कंप्यूटर एक इलेक्ट्रॉनिक उपकरण है जो डेटा को इनपुट के रूप में लेकर निर्देशों के अनुसार प्रोसेस करता है और आउटपुट देता है। CPU को सामान्यतः कंप्यूटर का मस्तिष्क कहा जाता है।",
+        "questions": [
+          {
+            "q": "कंप्यूटर का मस्तिष्क किसे कहा जाता है?",
+            "options": [
+              "Monitor",
+              "Keyboard",
+              "CPU",
+              "Mouse"
+            ],
+            "answer": 2,
+            "explanation": "CPU निर्देशों को संसाधित करता है, इसलिए इसे कंप्यूटर का मस्तिष्क कहा जाता है।"
+          }
+        ]
+      }
+    ]
+  },
+  "current_affairs": {
+    "name": "Current Affairs",
+    "chapters": [
+      {
+        "id": "current_affairs_intro",
+        "name": "Current Affairs अभ्यास",
+        "theory": "इस सेक्शन में समसामयिक घटनाओं को महीने और विषय के अनुसार जोड़ा जाएगा। प्रश्नों के साथ घटना की तारीख और विश्वसनीय संदर्भ भी रखा जाएगा।",
+        "questions": []
+      }
+    ]
+  }
+}
