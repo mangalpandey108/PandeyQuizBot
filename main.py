@@ -1,8 +1,7 @@
-\import asyncio
+import asyncio
 import json
 import logging
 import os
-import random
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -524,25 +523,26 @@ async def groupquiz(_, message):
     if len(parts) < 3:
         return await message.reply_text(
             "🏁 **Group Live Quiz शुरू करने का तरीका**\n\n"
-            "`/groupquiz subject_key chapter_id [प्रश्न] [सेकंड]`\n\n"
+            "`/groupquiz subject_key chapter_id [सेकंड]`\n\n"
             "उदाहरण:\n"
-            "`/groupquiz hindi_grammar sandhi`\n\n"
-            "प्रश्न: पूरा Chapter (या वैकल्पिक संख्या)\n"
-            "Timer: 10, 15, 20, 30 या 60 सेकंड।"
+            "`/groupquiz hindi_grammar sandhi`\n"
+            "`/groupquiz science motion 20`\n\n"
+            "उस Chapter के सभी प्रश्न एक ही Quiz में आएँगे।\n"
+            "Timer: 10, 15, 20, 30 या 60 सेकंड। (डिफ़ॉल्ट 15 सेकंड)"
         )
 
     subject, chapter_id = parts[1], parts[2]
 
-    try:
-        count = int(parts[3]) if len(parts) > 3 else 0
-        seconds = int(parts[4]) if len(parts) > 4 else 15
-    except ValueError:
+    if len(parts) > 4:
         return await message.reply_text(
-            "प्रश्नों की संख्या और Timer में केवल संख्या लिखें।"
+            "अब अलग प्रश्न-संख्या नहीं देनी है। पूरे Chapter के सभी प्रश्न आएँगे।\n"
+            "उदाहरण: `/groupquiz science motion 20`"
         )
 
-    if count < 0:
-        return await message.reply_text("प्रश्नों की संख्या शून्य या उससे अधिक रखें।")
+    try:
+        seconds = int(parts[3]) if len(parts) > 3 else 15
+    except ValueError:
+        return await message.reply_text("Timer में केवल 10, 15, 20, 30 या 60 लिखें।")
 
     if seconds not in (10, 15, 20, 30, 60):
         return await message.reply_text(
@@ -560,8 +560,8 @@ async def groupquiz(_, message):
             "इस ग्रुप में पहले से एक Live Quiz चल रहा है।"
         )
 
-    all_questions = chapter["questions"]
-    selected_questions = list(all_questions) if count == 0 else random.sample(all_questions, min(count, len(all_questions)))
+    # एक Chapter के सभी प्रश्न एक ही Quiz में, बिना difficulty या question-count विभाजन के।
+    selected_questions = list(chapter["questions"])
 
     state = {
         "subject": subject,
