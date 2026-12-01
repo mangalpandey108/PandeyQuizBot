@@ -48,6 +48,7 @@ with CONTENT_FILE.open("r", encoding="utf-8") as f:
 # एक ग्रुप में एक समय पर केवल एक लाइव टेस्ट।
 # Live test state RAM में रहती है; Bot restart होने पर active quiz समाप्त हो जाएगा।
 active_group_tests = {}
+last_group_results = {}
 user_practice = {}
 
 
@@ -143,40 +144,86 @@ def leaderboard(chat_id, period="all"):
 # content.json का format: subject -> name, chapters[]
 # हर chapter में id, name, theory, questions[] होने चाहिए।
 # ---------------------------------------------------------
+def iter_chapters(subject):
+    """Nested Subject -> Sections -> Chapters; legacy flat format also supported."""
+    item = CONTENT.get(subject, {})
+    if item.get("sections"):
+        for section in item.get("sections", []):
+            for chapter in section.get("chapters", []):
+                yield section, chapter
+    else:
+        for chapter in item.get("chapters", []):
+            yield {"id": "general", "name": "सामान्य"}, chapter
+
+
 def subjects_keyboard():
     rows = []
     for key, item in CONTENT.items():
-        rows.append([
-            InlineKeyboardButton(
-                item.get("name", key),
-                callback_data=f"sub:{key}"
-            )
-        ])
+        rows.append([InlineKeyboardButton(item.get("name", key), callback_data=f"sub:{key}")])
     return InlineKeyboardMarkup(rows)
 
 
-def chapters_keyboard(subject):
+def sections_keyboard(subject):
     item = CONTENT.get(subject)
     if not item:
         return None
-
-    rows = [
-        [InlineKeyboardButton(
-            ch.get("name", ch["id"]),
-            callback_data=f"ch:{subject}:{ch['id']}"
-        )]
-        for ch in item.get("chapters", [])
-    ]
+    sections = item.get("sections", [])
+    if not sections:
+        return chapters_keyboard(subject)
+    rows = [[InlineKeyboardButton(sec.get("name", sec["id"]), callback_data=f"sec:{subject}:{sec['id']}")] for sec in sections]
     rows.append([InlineKeyboardButton("⬅️ विषय", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
 
+def chapters_keyboard(subject, section_id=None):
+    item = CONTENT.get(subject)
+    if not item:
+        return None
+    if item.get("sections"):
+        section = next((x for x in item["sections"] if str(x.get("id")) == str(section_id)), None)
+        if not section:
+            return sections_keyboard(subject)
+        chapters = section.get("chapters", [])
+        rows = [[InlineKeyboardButton(ch.get("name", ch["id"]), callback_data=f"ch:{subject}:{ch['id']}")] for ch in chapters]
+        rows.append([InlineKeyboardButton("⬅️ Sections", callback_data=f"sub:{subject}")])
+    else:
+        chapters = item.get("chapters", [])
+        rows = [[InlineKeyboardButton(ch.get("name", ch["id"]), callback_data=f"ch:{subject}:{ch['id']}")] for ch in chapters]
+        rows.append([InlineKeyboardButton("⬅️ विषय", callback_data="home")])
+    return InlineKeyboardMarkup(rows)
+
+
 def find_chapter(subject, chapter_id):
-    for chapter in CONTENT.get(subject, {}).get("chapters", []):
+    for _, chapter in iter_chapters(subject):
         if str(chapter.get("id")) == str(chapter_id):
             return chapter
     return None
 
+
+def chapter_theory_text(chapter):
+    parts = []
+    theory = chapter.get("theory", [])
+    if isinstance(theory, str):
+        return theory
+    for block in theory:
+        title = block.get("title", "महत्वपूर्ण बिंदु")
+        body = block.get("content", "")
+        parts.append(f"📌 **{title}**\n{body}")
+    return "\n\n".join(parts) or "इस अध्याय की थ्योरी शीघ्र जोड़ी जाएगी।"
+
+
+def split_text(text, limit=3500):
+    chunks, current = [], ""
+    for paragraph in text.split("\n\n"):
+        candidate = paragraph if not current else current + "\n\n" + paragraph
+        if len(candidate) > limit and current:
+            chunks.append(current)
+            current = paragraph
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks or ["थ्योरी उपलब्ध नहीं है।"]
 
 def safe_user_name(user):
     return user.first_name or user.username or "विद्यार्थी"
@@ -188,7 +235,7 @@ def safe_user_name(user):
 async def is_admin(client, chat_id, user_id):
     try:
         member = await client.get_chat_member(chat_id, user_id)
-        return str(member.status).lower() in ("administrator", "owner")
+        return str(member.status).lower().split(".")[-1] in ("administrator", "owner", "creator")
     except Exception:
         return False
 
@@ -221,15 +268,15 @@ async def help_cmd(_, message):
         "/chapters — अध्याय चुनें\n"
         "/theory — थ्योरी देखने का तरीका\n"
         "/quiz — अभ्यास Quiz शुरू करने का तरीका\n"
-        "/groupquiz — ग्रुप में Live Quiz शुरू करें (Admin)\n"
+        "/groupquiz — पूरे Chapter का Live Quiz शुरू करें (Admin)\n"
         "/quizstop — Live Quiz रोकें (Admin)\n"
-        "/quizresult — ग्रुप की रैंकिंग देखें\n"
+        "/quizresult — Live/अंतिम Quiz आँकड़े (Admin)\n"
         "/leaderboard — Top 10 रैंकिंग\n"
         "/mystats — अपनी प्रगति देखें\n\n"
         "**Group Quiz उदाहरण:**\n"
-        "`/groupquiz hindi_grammar sandhi 10 30`\n"
-        "अर्थ: विषय की key, अध्याय ID, 10 प्रश्न, 30 सेकंड प्रति प्रश्न।\n"
-        "Timer: 15, 30, 45 या 60 सेकंड।"
+        "`/groupquiz hindi_grammar sandhi`\n"
+        "पूरा Chapter Quiz शुरू होगा; डिफॉल्ट Timer 15 सेकंड प्रति प्रश्न।\n"
+        "Timer: 10, 15, 20, 30 या 60 सेकंड।"
     )
 
 
@@ -262,13 +309,21 @@ async def home_cb(_, query):
 async def subject_cb(_, query):
     subject = query.data.split(":", 1)[1]
     item = CONTENT.get(subject)
-
     if not item:
         return await query.answer("विषय नहीं मिला।", show_alert=True)
-
     await query.message.edit_text(
-        f"**{item.get('name', subject)}**\nअपना अध्याय चुनें:",
-        reply_markup=chapters_keyboard(subject)
+        f"**{item.get('name', subject)}**\nअपना Section चुनें:",
+        reply_markup=sections_keyboard(subject)
+    )
+    await query.answer()
+
+
+@app.on_callback_query(filters.regex(r"^sec:"))
+async def section_cb(_, query):
+    _, subject, section_id = query.data.split(":", 2)
+    await query.message.edit_text(
+        "📚 **अपना Chapter चुनें:**",
+        reply_markup=chapters_keyboard(subject, section_id)
     )
     await query.answer()
 
@@ -277,34 +332,42 @@ async def subject_cb(_, query):
 async def chapter_cb(_, query):
     _, subject, chapter_id = query.data.split(":", 2)
     chapter = find_chapter(subject, chapter_id)
-
     if not chapter:
         return await query.answer("अध्याय नहीं मिला।", show_alert=True)
-
-    user_practice[query.from_user.id] = {
-        "subject": subject,
-        "chapter": chapter_id,
-        "index": 0,
-        "score": 0
-    }
-
-    theory = chapter.get(
-        "theory",
-        "इस अध्याय की थ्योरी शीघ्र जोड़ी जाएगी।"
-    )
-
+    user_practice[query.from_user.id] = {"subject": subject, "chapter": chapter_id, "index": 0, "score": 0}
+    pages = split_text(chapter_theory_text(chapter))
     await query.message.edit_text(
-        f"📖 **{chapter.get('name', chapter_id)} — थ्योरी**\n\n{theory}",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                "📝 इस अध्याय का Quiz",
-                callback_data=f"practice:{subject}:{chapter_id}"
-            )],
-            [InlineKeyboardButton(
-                "⬅️ अध्याय",
-                callback_data=f"sub:{subject}"
-            )]
-        ])
+        f"📖 **{chapter.get('name', chapter_id)} — Theory (1/{len(pages)})**\n\n{pages[0]}",
+        reply_markup=theory_keyboard(subject, chapter_id, 0, len(pages))
+    )
+    await query.answer()
+
+
+def theory_keyboard(subject, chapter_id, page, total):
+    rows = []
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ पिछला", callback_data=f"th:{subject}:{chapter_id}:{page-1}"))
+    if page < total - 1:
+        nav.append(InlineKeyboardButton("अगला ➡️", callback_data=f"th:{subject}:{chapter_id}:{page+1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("📝 पूरे Chapter का Quiz", callback_data=f"practice:{subject}:{chapter_id}")])
+    rows.append([InlineKeyboardButton("⬅️ Chapters", callback_data=f"sub:{subject}")])
+    return InlineKeyboardMarkup(rows)
+
+
+@app.on_callback_query(filters.regex(r"^th:"))
+async def theory_page_cb(_, query):
+    _, subject, chapter_id, page_s = query.data.split(":", 3)
+    chapter = find_chapter(subject, chapter_id)
+    if not chapter:
+        return await query.answer("अध्याय नहीं मिला।", show_alert=True)
+    pages = split_text(chapter_theory_text(chapter))
+    page = max(0, min(int(page_s), len(pages)-1))
+    await query.message.edit_text(
+        f"📖 **{chapter.get('name', chapter_id)} — Theory ({page+1}/{len(pages)})**\n\n{pages[page]}",
+        reply_markup=theory_keyboard(subject, chapter_id, page, len(pages))
     )
     await query.answer()
 
@@ -463,27 +526,27 @@ async def groupquiz(_, message):
             "🏁 **Group Live Quiz शुरू करने का तरीका**\n\n"
             "`/groupquiz subject_key chapter_id [प्रश्न] [सेकंड]`\n\n"
             "उदाहरण:\n"
-            "`/groupquiz hindi_grammar sandhi 10 30`\n\n"
-            "प्रश्नों की संख्या: 1 से अध्याय में उपलब्ध प्रश्नों तक\n"
-            "Timer: 15, 30, 45 या 60 सेकंड।"
+            "`/groupquiz hindi_grammar sandhi`\n\n"
+            "प्रश्न: पूरा Chapter (या वैकल्पिक संख्या)\n"
+            "Timer: 10, 15, 20, 30 या 60 सेकंड।"
         )
 
     subject, chapter_id = parts[1], parts[2]
 
     try:
-        count = int(parts[3]) if len(parts) > 3 else 10
-        seconds = int(parts[4]) if len(parts) > 4 else 30
+        count = int(parts[3]) if len(parts) > 3 else 0
+        seconds = int(parts[4]) if len(parts) > 4 else 15
     except ValueError:
         return await message.reply_text(
             "प्रश्नों की संख्या और Timer में केवल संख्या लिखें।"
         )
 
-    if count < 1:
-        return await message.reply_text("प्रश्नों की संख्या कम से कम 1 होनी चाहिए।")
+    if count < 0:
+        return await message.reply_text("प्रश्नों की संख्या शून्य या उससे अधिक रखें।")
 
-    if seconds not in (15, 30, 45, 60):
+    if seconds not in (10, 15, 20, 30, 60):
         return await message.reply_text(
-            "Timer केवल 15, 30, 45 या 60 सेकंड हो सकता है।"
+            "Timer केवल 10, 15, 20, 30 या 60 सेकंड हो सकता है।"
         )
 
     chapter = find_chapter(subject, chapter_id)
@@ -498,10 +561,7 @@ async def groupquiz(_, message):
         )
 
     all_questions = chapter["questions"]
-    selected_questions = random.sample(
-        all_questions,
-        min(count, len(all_questions))
-    )
+    selected_questions = list(all_questions) if count == 0 else random.sample(all_questions, min(count, len(all_questions)))
 
     state = {
         "subject": subject,
@@ -516,7 +576,8 @@ async def groupquiz(_, message):
         "participants": {},
         "running": True,
         "task": None,
-        "message_id": None
+        "message_id": None,
+        "question_stats": [{"correct": 0, "wrong": 0, "answers": 0} for _ in selected_questions]
     }
 
     active_group_tests[message.chat.id] = state
@@ -647,8 +708,12 @@ async def group_answer_cb(_, query):
     state["attempted"][user_id] = state["attempted"].get(user_id, 0) + 1
     state["scores"].setdefault(user_id, 0)
 
+    state["question_stats"][qidx]["answers"] += 1
     if correct:
         state["scores"][user_id] += 1
+        state["question_stats"][qidx]["correct"] += 1
+    else:
+        state["question_stats"][qidx]["wrong"] += 1
 
     record_answer(
         chat_id,
@@ -672,6 +737,7 @@ async def finish_group_test(chat_id, reason=""):
     state["running"] = False
     active_group_tests.pop(chat_id, None)
 
+    last_group_results[chat_id] = state
     participants = state["participants"]
     scores = state["scores"]
     attempted = state["attempted"]
@@ -723,6 +789,10 @@ async def finish_group_test(chat_id, reason=""):
             f"(उत्तर दिए: {tried})"
         )
 
+    lines.extend(["", "📊 **प्रश्नवार सही/गलत आँकड़े**"])
+    for i, stat in enumerate(state.get("question_stats", []), 1):
+        lines.append(f"प्रश्न {i}: ✅ {stat['correct']} | ❌ {stat['wrong']} | उत्तर {stat['answers']}")
+
     if reason:
         lines.extend(["", reason])
 
@@ -756,7 +826,7 @@ async def quizstop(_, message):
 # RESULTS, LEADERBOARD AND USER STATS
 # ---------------------------------------------------------
 @app.on_message(
-    filters.command(["leaderboard", "quizresult"]) &
+    filters.command("leaderboard") &
     (filters.group | filters.private)
 )
 async def leaderboard_cmd(_, message):
@@ -772,6 +842,27 @@ async def leaderboard_cmd(_, message):
             f"{row['score']} सही / {row['attempted']} प्रयास"
         )
 
+    await message.reply_text("\n".join(lines))
+
+
+@app.on_message(filters.command("quizresult") & filters.group)
+async def quizresult_cmd(_, message):
+    if not message.from_user or not await is_admin(_, message.chat.id, message.from_user.id):
+        return await message.reply_text("यह कमांड केवल ग्रुप एडमिन चला सकते हैं।")
+    state = active_group_tests.get(message.chat.id) or last_group_results.get(message.chat.id)
+    if not state:
+        return await message.reply_text("इस ग्रुप में अभी तक कोई Quiz Result उपलब्ध नहीं है।")
+    lines = ["📊 **Group Quiz Result / Live Status**", f"अध्याय: {state.get('chapter_name', state.get('chapter'))}"]
+    lines.append(f"प्रश्न: {state.get('index', 0)}/{len(state.get('questions', []))}")
+    lines.append(f"भाग लेने वाले: {len(state.get('participants', {}))}")
+    lines.append("")
+    for i, stat in enumerate(state.get("question_stats", []), 1):
+        lines.append(f"प्रश्न {i}: ✅ {stat['correct']} | ❌ {stat['wrong']} | उत्तर {stat['answers']}")
+    if state.get("participants"):
+        lines.extend(["", "🏆 **Top 10**"])
+        ranking = sorted(state["participants"], key=lambda uid: state["scores"].get(uid, 0), reverse=True)
+        for pos, uid in enumerate(ranking[:10], 1):
+            lines.append(f"{pos}. {state['participants'][uid]} — {state['scores'].get(uid, 0)} सही")
     await message.reply_text("\n".join(lines))
 
 
