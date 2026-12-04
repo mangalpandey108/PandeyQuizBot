@@ -14,35 +14,111 @@ from pyrogram.errors import FloodWait
 # CONFIGURATION
 # ---------------------------------------------------------
 BASE = Path(__file__).resolve().parent
-CONTENT_FILE = BASE / "content" / "content.json"
+CONTENT_ROOT_CANDIDATES = [
+    BASE / "content" / "content",
+    BASE / "content",
+]
 DB_FILE = BASE / "quizbot.db"
 
-API_ID = int(os.environ["API_ID"])
-API_HASH = os.environ["API_HASH"]
-BOT_TOKEN = os.environ["BOT_TOKEN"]
+# GitHub में जिस JSON फाइल को upload/commit किया जाएगा, वही उपलब्ध विषय में दिखेगी।
+# खाली/गलत JSON वाली फाइल को छोड़कर बाकी सही फाइलें लोड होती रहेंगी।
+CONTENT_LAYOUT = {
+    "science": {
+        "name": "🔬 विज्ञान (Science)",
+        "sections": [
+            ("physics", "⚙️ भौतिक विज्ञान (Physics)", "physics.json"),
+            ("chemistry", "🧪 रसायन विज्ञान (Chemistry)", "chemistry.json"),
+            ("biology", "🧬 जीव विज्ञान (Biology)", "biology.json"),
+        ],
+    },
+    "social_science": {
+        "name": "🌍 सामाजिक विज्ञान (Social Science)",
+        "sections": [
+            ("history", "📜 इतिहास (History)", "history.json"),
+            ("geography", "🌏 भूगोल (Geography)", "geography.json"),
+            ("polity", "🏛️ राजनीति विज्ञान (Polity)", "polity.json"),
+            ("economics", "💹 अर्थशास्त्र (Economics)", "economics.json"),
+        ],
+    },
+    "computer": {
+        "name": "💻 कंप्यूटर (Computer)",
+        "sections": [
+            ("computer", "💻 कंप्यूटर", "computer.json"),
+        ],
+    },
+}
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
-log = logging.getLogger("PandeyQuizBot")
+def get_content_root():
+    for folder in CONTENT_ROOT_CANDIDATES:
+        if folder.is_dir():
+            return folder
+    return CONTENT_ROOT_CANDIDATES[0]
 
-app = Client(
-    "PandeyQuizBot",
-    api_id=API_ID,
-    api_hash=API_HASH,
-    bot_token=BOT_TOKEN,
-    workers=4
-)
+def load_content():
+    """उपलब्ध JSON फाइलें पढ़ें; missing या invalid फाइल से पूरा Bot बंद नहीं होगा."""
+    root = get_content_root()
+    loaded = {}
 
-if not CONTENT_FILE.exists():
-    raise FileNotFoundError(
-        f"content.json नहीं मिली: {CONTENT_FILE}\n"
-        "Project folder में content/content.json मौजूद होनी चाहिए।"
-    )
+    for subject_key, subject_info in CONTENT_LAYOUT.items():
+        sections = []
+        for section_id, section_name, filename in subject_info["sections"]:
+            file_path = root / subject_key / filename
+            if not file_path.is_file():
+                log.info("Content अभी upload नहीं है, छोड़ रहे हैं: %s", file_path)
+                continue
 
-with CONTENT_FILE.open("r", encoding="utf-8") as f:
-    CONTENT = json.load(f)
+            try:
+                with file_path.open("r", encoding="utf-8") as f:
+                    data = json.load(f)
+
+                chapters = data.get("chapters", []) if isinstance(data, dict) else []
+                if not isinstance(chapters, list) or not chapters:
+                    log.warning("इस JSON में chapters की सूची खाली/गलत है: %s", file_path)
+                    continue
+
+                valid_chapters = []
+                for index, chapter in enumerate(chapters, 1):
+                    if not isinstance(chapter, dict):
+                        continue
+                    if not chapter.get("id"):
+                        chapter["id"] = str(index)
+                    if not chapter.get("name"):
+                        chapter["name"] = f"अध्याय {index}"
+                    if not isinstance(chapter.get("theory", []), (list, str)):
+                        chapter["theory"] = []
+                    if not isinstance(chapter.get("questions", []), list):
+                        chapter["questions"] = []
+                    valid_chapters.append(chapter)
+
+                if valid_chapters:
+                    sections.append({
+                        "id": section_id,
+                        "name": section_name,
+                        "chapters": valid_chapters,
+                    })
+                    log.info(
+                        "Loaded %s: %d chapters from %s",
+                        section_id, len(valid_chapters), file_path
+                    )
+            except Exception:
+                log.exception("JSON लोड नहीं हो सकी; बाकी कंटेंट जारी रहेगा: %s", file_path)
+
+        if sections:
+            loaded[subject_key] = {
+                "name": subject_info["name"],
+                "sections": sections,
+            }
+
+    return loaded
+
+CONTENT = load_content()
+
+def refresh_content():
+    """हर विषय सूची खोलते समय फाइलें फिर से पढ़ें, ताकि नई upload दिख सके."""
+    global CONTENT
+    CONTENT = load_content()
+    return CONTENT
+
 
 # एक ग्रुप में एक समय पर केवल एक लाइव टेस्ट।
 # Live test state RAM में रहती है; Bot restart होने पर active quiz समाप्त हो जाएगा।
@@ -273,14 +349,17 @@ async def help_cmd(_, message):
         "/leaderboard — Top 10 रैंकिंग\n"
         "/mystats — अपनी प्रगति देखें\n\n"
         "**Group Quiz उदाहरण:**\n"
-        "`/groupquiz hindi_grammar sandhi`\n"
-        "पूरा Chapter Quiz शुरू होगा; डिफॉल्ट Timer 15 सेकंड प्रति प्रश्न।\n"
+        "`/groupquiz science 1 20`\n"
+        "उपलब्ध Chapter के सभी प्रश्न आएँगे; डिफॉल्ट Timer 15 सेकंड प्रति प्रश्न।\n"
         "Timer: 10, 15, 20, 30 या 60 सेकंड।"
     )
 
 
 @app.on_message(filters.command("subjects"))
 async def subjects_cmd(_, message):
+    refresh_content()
+    if not CONTENT:
+        return await message.reply_text("अभी कोई विषय अपलोड नहीं है।")
     await message.reply_text(
         "📚 **अपना विषय चुनें:**",
         reply_markup=subjects_keyboard()
@@ -289,6 +368,7 @@ async def subjects_cmd(_, message):
 
 @app.on_message(filters.command("chapters"))
 async def chapters_cmd(_, message):
+    refresh_content()
     await message.reply_text(
         "पहले विषय चुनें:",
         reply_markup=subjects_keyboard()
@@ -297,6 +377,10 @@ async def chapters_cmd(_, message):
 
 @app.on_callback_query(filters.regex(r"^home$"))
 async def home_cb(_, query):
+    refresh_content()
+    if not CONTENT:
+        await query.message.edit_text("अभी कोई विषय अपलोड नहीं है।")
+        return await query.answer()
     await query.message.edit_text(
         "📚 **अपना विषय चुनें:**",
         reply_markup=subjects_keyboard()
@@ -306,6 +390,7 @@ async def home_cb(_, query):
 
 @app.on_callback_query(filters.regex(r"^sub:"))
 async def subject_cb(_, query):
+    refresh_content()
     subject = query.data.split(":", 1)[1]
     item = CONTENT.get(subject)
     if not item:
@@ -525,8 +610,8 @@ async def groupquiz(_, message):
             "🏁 **Group Live Quiz शुरू करने का तरीका**\n\n"
             "`/groupquiz subject_key chapter_id [सेकंड]`\n\n"
             "उदाहरण:\n"
-            "`/groupquiz hindi_grammar sandhi`\n"
-            "`/groupquiz science motion 20`\n\n"
+            "`/groupquiz science 1 20`\n"
+            "`/groupquiz science 1 20`\n\n"
             "उस Chapter के सभी प्रश्न एक ही Quiz में आएँगे।\n"
             "Timer: 10, 15, 20, 30 या 60 सेकंड। (डिफ़ॉल्ट 15 सेकंड)"
         )
@@ -536,7 +621,7 @@ async def groupquiz(_, message):
     if len(parts) > 4:
         return await message.reply_text(
             "अब अलग प्रश्न-संख्या नहीं देनी है। पूरे Chapter के सभी प्रश्न आएँगे।\n"
-            "उदाहरण: `/groupquiz science motion 20`"
+            "उदाहरण: `/groupquiz science 1 20`"
         )
 
     try:
@@ -928,6 +1013,8 @@ async def main():
 
     me = await app.get_me()
     log.info("Pandey Quiz Bot started as @%s", me.username)
+    log.info("Dynamic content root: %s", get_content_root())
+    log.info("Available subjects: %s", ", ".join(CONTENT.keys()) or "none")
     log.info("Registered %d Telegram slash commands", len(command_list))
     log.info("Group live quiz enabled: timer auto-advances questions")
     await asyncio.Event().wait()
