@@ -10,6 +10,13 @@ from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
 from pyrogram.errors import FloodWait
 
+# Logging को content loader से पहले initialize करना जरूरी है।
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+log = logging.getLogger("PandeyQuizBot")
+
 # ---------------------------------------------------------
 # CONFIGURATION
 # ---------------------------------------------------------
