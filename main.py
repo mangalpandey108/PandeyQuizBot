@@ -18,6 +18,39 @@ logging.basicConfig(
 log = logging.getLogger("PandeyQuizBot")
 
 # ---------------------------------------------------------
+# TELEGRAM BOT CLIENT
+# ---------------------------------------------------------
+# Hosting panel के Environment Variables से Telegram credentials लें।
+# Panel में BOT_TOKEN या TELEGRAM_BOT_TOKEN दोनों नाम स्वीकार हैं।
+API_ID_VALUE = os.getenv("API_ID") or os.getenv("TELEGRAM_API_ID")
+API_HASH_VALUE = os.getenv("API_HASH") or os.getenv("TELEGRAM_API_HASH")
+BOT_TOKEN_VALUE = (
+    os.getenv("BOT_TOKEN")
+    or os.getenv("TELEGRAM_BOT_TOKEN")
+    or os.getenv("TELEGRAM_TOKEN")
+    or os.getenv("TOKEN")
+)
+
+if not API_ID_VALUE or not API_HASH_VALUE or not BOT_TOKEN_VALUE:
+    raise RuntimeError(
+        "Telegram credentials missing. Hosting panel में API_ID, API_HASH "
+        "और BOT_TOKEN (या TELEGRAM_BOT_TOKEN) Environment Variables सेट करें।"
+    )
+
+try:
+    API_ID_VALUE = int(API_ID_VALUE)
+except (TypeError, ValueError):
+    raise RuntimeError("API_ID Environment Variable में numeric Telegram API ID डालें।")
+
+app = Client(
+    "PandeyQuizBot",
+    api_id=API_ID_VALUE,
+    api_hash=API_HASH_VALUE,
+    bot_token=BOT_TOKEN_VALUE,
+)
+
+
+# ---------------------------------------------------------
 # CONFIGURATION
 # ---------------------------------------------------------
 BASE = Path(__file__).resolve().parent
