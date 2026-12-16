@@ -13,7 +13,7 @@ from telegram.ext import (
     ContextTypes,
 )
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN_HERE")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "8673157254:AAFCoDHPJlHwmDe8qf_to776m7g4PKKchHA")
 DB_FILE = "quiz_bot.db"
 POLL_TIME = 15
 
