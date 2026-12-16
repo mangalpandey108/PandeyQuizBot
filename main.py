@@ -138,8 +138,6 @@ SUBJECTS = {
 
 ACTIVE_QUIZZES = {}
 POLL_MAP = {}
-
-
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
@@ -243,6 +241,8 @@ def load_chapter_questions(subject_key: str, chapter_idx: int):
 
     _, start_id, end_id = subj["chapters"][chapter_idx]
     return [q for q in all_questions if start_id <= q["id"] <= end_id]
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     register_user(user)
@@ -395,8 +395,6 @@ async def start_chapter_quiz(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
     asyncio.create_task(run_quiz_loop(chat_id, context))
-
-
 async def run_quiz_loop(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     await asyncio.sleep(3)
     session = ACTIVE_QUIZZES.get(chat_id)
