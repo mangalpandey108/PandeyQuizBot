@@ -13,11 +13,9 @@ from telegram.ext import (
     ContextTypes,
 )
 
-# ================= CONFIGURATION =================
-# .env या Hosting Environment से BOT_TOKEN लेगा
 BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN_HERE")
 DB_FILE = "quiz_bot.db"
-POLL_TIME = 15  # प्रत्येक प्रश्न के लिए समय (सेकंड में)
+POLL_TIME = 15
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -25,7 +23,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# ================= SUBJECTS & EXACT GITHUB PATHS =================
 SUBJECTS = {
     "physics": {
         "name": "⚛️ Physics (भौतिकी)",
@@ -142,11 +139,12 @@ SUBJECTS = {
 ACTIVE_QUIZZES = {}
 POLL_MAP = {}
 
-# ================= DATABASE SETUP (RANKING SYSTEM) =================
+
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
             full_name TEXT,
@@ -156,8 +154,10 @@ def init_db():
             total_attempted INTEGER DEFAULT 0,
             quizzes_played INTEGER DEFAULT 0
         )
-    """)
-    cur.execute("""
+        """
+    )
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS chapter_scores (
             user_id INTEGER,
             subject_key TEXT,
@@ -167,7 +167,8 @@ def init_db():
             last_played TEXT,
             PRIMARY KEY (user_id, subject_key, chapter_idx)
         )
-    """)
+        """
+    )
     conn.commit()
     conn.close()
 
@@ -175,13 +176,16 @@ def init_db():
 def register_user(user):
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
-    cur.execute("""
+    cur.execute(
+        """
         INSERT INTO users (user_id, full_name, username)
         VALUES (?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
             full_name = excluded.full_name,
             username = excluded.username
-    """, (user.id, user.full_name, user.username or ""))
+        """,
+        (user.id, user.full_name, user.username or ""),
+    )
     conn.commit()
     conn.close()
 
@@ -191,13 +195,16 @@ def record_answer(user, is_correct: bool):
     points = 4 if is_correct else -1
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
-    cur.execute("""
+    cur.execute(
+        """
         UPDATE users
         SET total_points = MAX(0, total_points + ?),
             correct_answers = correct_answers + ?,
             total_attempted = total_attempted + 1
         WHERE user_id = ?
-    """, (points, 1 if is_correct else 0, user.id))
+        """,
+        (points, 1 if is_correct else 0, user.id),
+    )
     conn.commit()
     conn.close()
 
@@ -207,18 +214,20 @@ def save_chapter_result(user, subject_key: str, chapter_idx: int, score: int, to
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
     cur.execute("UPDATE users SET quizzes_played = quizzes_played + 1 WHERE user_id = ?", (user.id,))
-    cur.execute("""
+    cur.execute(
+        """
         INSERT INTO chapter_scores (user_id, subject_key, chapter_idx, best_score, total_questions, last_played)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, subject_key, chapter_idx) DO UPDATE SET
             best_score = MAX(chapter_scores.best_score, excluded.best_score),
             last_played = excluded.last_played
-    """, (user.id, subject_key, chapter_idx, score, total_q, datetime.now().strftime("%Y-%m-%d %H:%M")))
+        """,
+        (user.id, subject_key, chapter_idx, score, total_q, datetime.now().strftime("%Y-%m-%d %H:%M")),
+    )
     conn.commit()
     conn.close()
 
 
-# ================= QUESTION LOADER (AUTO-PATH FALLBACK) =================
 def load_chapter_questions(subject_key: str, chapter_idx: int):
     subj = SUBJECTS[subject_key]
     primary_path = subj["path"]
@@ -236,7 +245,6 @@ def load_chapter_questions(subject_key: str, chapter_idx: int):
     return [q for q in all_questions if start_id <= q["id"] <= end_id]
 
 
-# ================= BOT MENUS & HANDLERS =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     register_user(user)
@@ -251,19 +259,26 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         f"नमस्ते **{user.first_name}**! 🙏\n\n"
         "🎯 **PandeyQuizBot — Chapter-Wise Bilingual Quiz** में आपका स्वागत है।\n"
-"यहाँ 10 विषयों के 50 चैप्टर्स (2,500+ प्रश्न) उपलब्ध हैं।\n\n"
-"📌 नियम (Rules):\n"
-"• प्रत्येक प्रश्न के लिए 15 सेकंड का समय मिलेगा।\n"
-"• सही उत्तर: +4 अंक | गलत उत्तर: -1 अंक\n"
-"• क्विज़ बीच में रोकने के लिए /stop लिखें।"
+        "यहाँ 10 विषयों के 50 चैप्टर्स (2,500+ प्रश्न) उपलब्ध हैं।\n\n"
+        "📌 **नियम (Rules):**\n"
+        "• प्रत्येक प्रश्न के लिए **15 सेकंड** का समय मिलेगा।\n"
+        "• सही उत्तर: **+4 अंक** | गलत उत्तर: **-1 अंक**\n"
+        "• क्विज़ बीच में रोकने के लिए `/stop` लिखें।"
+    )
+    if update.message is not None:
+        await update.message.reply_text(
+            text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
 )
-if update.message:
-await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-else:
-await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+elif update.callback_query is not None:
+await update.callback_query.answer()
+await update.callback_query.edit_message_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
 async def show_subjects(update: Update, context: ContextTypes.DEFAULT_TYPE):
-query = update.callback_query
-await query.answer()
 keyboard = []
 keys = list(SUBJECTS.keys())
 for i in range(0, len(keys), 2):
@@ -272,8 +287,17 @@ if i + 1 < len(keys):
 row.append(InlineKeyboardButton(SUBJECTS[keys[i + 1]]["name"], callback_data=f"subj_{keys[i + 1]}"))
 keyboard.append(row)
 keyboard.append([InlineKeyboardButton("🔙 Main Menu", callback_data="home")])
-await query.edit_message_text(
-"📚 अपना विषय चुनें (Select a Subject):",
+text = "📚 अपना विषय चुनें (Select a Subject):"
+if update.callback_query is not None:
+await update.callback_query.answer()
+await update.callback_query.edit_message_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+elif update.message is not None:
+await update.message.reply_text(
+text,
 reply_markup=InlineKeyboardMarkup(keyboard),
 parse_mode="Markdown",
 )
@@ -311,7 +335,10 @@ query = update.callback_query
 await query.answer()
 chat_id = query.message.chat_id
 if chat_id in ACTIVE_QUIZZES and ACTIVE_QUIZZES[chat_id]["running"]:
-await query.message.reply_text("⚠️ इस चैट में पहले से एक क्विज़ चल रहा है! उसे रोकने के लिए /stop दबाएँ।", parse_mode="Markdown")
+await query.message.reply_text(
+"⚠️ इस चैट में पहले से एक क्विज़ चल रहा है! उसे रोकने के लिए /stop दबाएँ।",
+parse_mode="Markdown",
+)
 return
 parts = query.data.split("_")
 subject_key = parts[1]
@@ -416,7 +443,11 @@ if not session:
 return
 total_asked = (session["current_idx"] + 1) if stopped_early else len(session["questions"])
 scores = session["scores"]
-status_title = "🛑 क्विज़ बीच में रोक दिया गया!" if stopped_early else "🎉 अध्याय क्विज़ समाप्त (Chapter Completed)!"
+status_title = (
+"🛑 क्विज़ बीच में रोक दिया गया!"
+if stopped_early
+else "🎉 अध्याय क्विज़ समाप्त (Chapter Completed)!"
+)
 lines = [
 status_title,
 f"📚 विषय: {SUBJECTS[session['subject_key']]['name']}",
@@ -467,19 +498,18 @@ ACTIVE_QUIZZES[chat_id]["running"] = False
 await finish_quiz(chat_id, context, stopped_early=True)
 else:
 await update.message.reply_text("ℹ️ अभी कोई सक्रिय क्विज़ नहीं चल रहा है। नया क्विज़ शुरू करने के लिए /start दबाएँ।")
-
-================= RANKING & LEADERBOARD VIEWS =================
-
 async def show_global_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
 conn = sqlite3.connect(DB_FILE)
 cur = conn.cursor()
-cur.execute("""
+cur.execute(
+"""
 SELECT user_id, full_name, total_points, correct_answers, total_attempted
 FROM users
 WHERE total_attempted > 0
 ORDER BY total_points DESC, correct_answers DESC
 LIMIT 15
-""")
+"""
+)
 rows = cur.fetchall()
 conn.close()
 lines = ["🏆 GLOBAL LEADERBOARD (Top 15 Rankers) 🏆\n"]
@@ -496,11 +526,19 @@ keyboard = [
 [InlineKeyboardButton("🔙 Main Menu", callback_data="home")],
 ]
 text = "\n".join(lines)
-if update.callback_query:
+if update.callback_query is not None:
 await update.callback_query.answer()
-await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-else:
-await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+await update.callback_query.edit_message_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+elif update.message is not None:
+await update.message.reply_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
 async def show_subject_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
 query = update.callback_query
 await query.answer()
@@ -508,7 +546,8 @@ subject_key = query.data.replace("subrank_", "")
 subj_name = SUBJECTS[subject_key]["name"]
 conn = sqlite3.connect(DB_FILE)
 cur = conn.cursor()
-cur.execute("""
+cur.execute(
+"""
 SELECT u.full_name, SUM(cs.best_score) as total_best, COUNT(cs.chapter_idx) as chaps
 FROM chapter_scores cs
 JOIN users u ON cs.user_id = u.user_id
@@ -516,7 +555,9 @@ WHERE cs.subject_key = ?
 GROUP BY cs.user_id
 ORDER BY total_best DESC
 LIMIT 10
-""", (subject_key,))
+""",
+(subject_key,),
+)
 rows = cur.fetchall()
 conn.close()
 lines = [f"🏅 Top Rankers — {subj_name}\n"]
@@ -528,13 +569,20 @@ for i, (name, total_best, chaps) in enumerate(rows):
 badge = medals[i] if i < 3 else f"#{i + 1}"
 lines.append(f"{badge} {name} — {total_best}/250 ({chaps} Chapters)")
 keyboard = [[InlineKeyboardButton("🔙 Back to Chapters", callback_data=f"subj_{subject_key}")]]
-await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+await query.edit_message_text(
+"\n".join(lines),
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
 async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 user = update.effective_user
 register_user(user)
 conn = sqlite3.connect(DB_FILE)
 cur = conn.cursor()
-cur.execute("SELECT total_points, correct_answers, total_attempted, quizzes_played FROM users WHERE user_id = ?", (user.id,))
+cur.execute(
+"SELECT total_points, correct_answers, total_attempted, quizzes_played FROM users WHERE user_id = ?",
+(user.id,),
+)
 pts, corr, att, played = cur.fetchone()
 cur.execute("SELECT COUNT(*) + 1 FROM users WHERE total_points > ?", (pts,))
 global_rank = cur.fetchone()[0]
@@ -557,14 +605,19 @@ keyboard = [
 [InlineKeyboardButton("🏆 Global Leaderboard", callback_data="menu_leaderboard")],
 [InlineKeyboardButton("🔙 Main Menu", callback_data="home")],
 ]
-if update.callback_query:
+if update.callback_query is not None:
 await update.callback_query.answer()
-await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-else:
-await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-
-================= MAIN ENTRY POINT =================
-
+await update.callback_query.edit_message_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+elif update.message is not None:
+await update.message.reply_text(
+text,
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
 def main():
 init_db()
 app = Application.builder().token(BOT_TOKEN).build()
