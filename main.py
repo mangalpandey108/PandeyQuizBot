@@ -1,1064 +1,587 @@
-import asyncio
-import json
-import logging
 import os
+import json
 import sqlite3
-from pathlib import Path
-from datetime import datetime, timedelta, timezone
+import asyncio
+import logging
+from datetime import datetime
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, Poll
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    PollAnswerHandler,
+    ContextTypes,
+)
 
-from pyrogram import Client, filters
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
-from pyrogram.errors import FloodWait
+# ================= CONFIGURATION =================
+# .env या Hosting Environment से BOT_TOKEN लेगा
+BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN_HERE")
+DB_FILE = "quiz_bot.db"
+POLL_TIME = 15  # प्रत्येक प्रश्न के लिए समय (सेकंड में)
 
-# Logging को content loader से पहले initialize करना जरूरी है।
 logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
 )
-log = logging.getLogger("PandeyQuizBot")
+logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------
-# TELEGRAM BOT CLIENT
-# ---------------------------------------------------------
-# Hosting panel के Environment Variables से Telegram credentials लें।
-# Panel में BOT_TOKEN या TELEGRAM_BOT_TOKEN दोनों नाम स्वीकार हैं।
-API_ID_VALUE = os.getenv("API_ID") or os.getenv("TELEGRAM_API_ID")
-API_HASH_VALUE = os.getenv("API_HASH") or os.getenv("TELEGRAM_API_HASH")
-BOT_TOKEN_VALUE = (
-    os.getenv("BOT_TOKEN")
-    or os.getenv("TELEGRAM_BOT_TOKEN")
-    or os.getenv("TELEGRAM_TOKEN")
-    or os.getenv("TOKEN")
-)
-
-if not API_ID_VALUE or not API_HASH_VALUE or not BOT_TOKEN_VALUE:
-    raise RuntimeError(
-        "Telegram credentials missing. Hosting panel में API_ID, API_HASH "
-        "और BOT_TOKEN (या TELEGRAM_BOT_TOKEN) Environment Variables सेट करें।"
-    )
-
-try:
-    API_ID_VALUE = int(API_ID_VALUE)
-except (TypeError, ValueError):
-    raise RuntimeError("API_ID Environment Variable में numeric Telegram API ID डालें।")
-
-app = Client(
-    "PandeyQuizBot",
-    api_id=API_ID_VALUE,
-    api_hash=API_HASH_VALUE,
-    bot_token=BOT_TOKEN_VALUE,
-)
-
-
-# ---------------------------------------------------------
-# CONFIGURATION
-# ---------------------------------------------------------
-BASE = Path(__file__).resolve().parent
-CONTENT_ROOT_CANDIDATES = [
-    BASE / "content" / "content",
-    BASE / "content",
-]
-DB_FILE = BASE / "quizbot.db"
-
-# GitHub में जिस JSON फाइल को upload/commit किया जाएगा, वही उपलब्ध विषय में दिखेगी।
-# खाली/गलत JSON वाली फाइल को छोड़कर बाकी सही फाइलें लोड होती रहेंगी।
-CONTENT_LAYOUT = {
-    "science": {
-        "name": "🔬 विज्ञान (Science)",
-        "sections": [
-            ("physics", "⚙️ भौतिक विज्ञान (Physics)", "physics.json"),
-            ("chemistry", "🧪 रसायन विज्ञान (Chemistry)", "chemistry.json"),
-            ("biology", "🧬 जीव विज्ञान (Biology)", "biology.json"),
+# ================= SUBJECTS & EXACT GITHUB PATHS =================
+SUBJECTS = {
+    "physics": {
+        "name": "⚛️ Physics (भौतिकी)",
+        "path": "content/science/physics.json",
+        "chapters": [
+            ("Part 1: Units, Motion & Laws of Motion", 1, 50),
+            ("Part 2: Gravitation, Work, Energy & Matter", 51, 100),
+            ("Part 3: Heat, Thermodynamics & Sound Waves", 101, 150),
+            ("Part 4: Light, Optics & Human Eye", 151, 200),
+            ("Part 5: Electricity, Magnetism & Modern Physics", 201, 250),
         ],
     },
-    "social_science": {
-        "name": "🌍 सामाजिक विज्ञान (Social Science)",
-        "sections": [
-            ("history", "📜 इतिहास (History)", "history.json"),
-            ("geography", "🌏 भूगोल (Geography)", "geography.json"),
-            ("polity", "🏛️ राजनीति विज्ञान (Polity)", "polity.json"),
-            ("economics", "💹 अर्थशास्त्र (Economics)", "economics.json"),
+    "chemistry": {
+        "name": "🧪 Chemistry (रसायन विज्ञान)",
+        "path": "content/science/chemistry.json",
+        "chapters": [
+            ("Part 1: Matter & Atomic Structure", 1, 50),
+            ("Part 2: Periodic Table, Bonding & Radioactivity", 51, 100),
+            ("Part 3: Reactions, Acids, Bases & Salts", 101, 150),
+            ("Part 4: Metals, Non-Metals & Metallurgy", 151, 200),
+            ("Part 5: Carbon Compounds & Everyday Chemistry", 201, 250),
+        ],
+    },
+    "biology": {
+        "name": "🧬 Biology (जीव विज्ञान)",
+        "path": "content/science/biology.json",
+        "chapters": [
+            ("Part 1: Cell Biology, Genetics & Classification", 1, 50),
+            ("Part 2: Plant Kingdom & Plant Physiology", 51, 100),
+            ("Part 3: Digestive, Respiratory & Circulatory", 101, 150),
+            ("Part 4: Excretory, Nervous, Endocrine & Skeleton", 151, 200),
+            ("Part 5: Human Diseases, Nutrition & Ecology", 201, 250),
+        ],
+    },
+    "history": {
+        "name": "🏛️ Indian History (इतिहास)",
+        "path": "content/social_science/history.json",
+        "chapters": [
+            ("Part 1: Indus Valley, Vedic, Buddhism & Jainism", 1, 50),
+            ("Part 2: Mahajanapadas, Mauryan & Gupta Empire", 51, 100),
+            ("Part 3: Delhi Sultanate, Mughal & Maratha Empire", 101, 150),
+            ("Part 4: Revolt of 1857, Reforms & Early INC", 151, 200),
+            ("Part 5: Gandhian Era, Revolutionaries & Freedom", 201, 250),
+        ],
+    },
+    "geography": {
+        "name": "🌍 Geography (भूगोल)",
+        "path": "content/social_science/geography.json",
+        "chapters": [
+            ("Part 1: Solar System, Universe & Earth's Interior", 1, 50),
+            ("Part 2: Atmosphere, Winds, Currents & World Geo", 51, 100),
+            ("Part 3: Indian Physiography, Himalayas & Rivers", 101, 150),
+            ("Part 4: Indian Climate, Monsoon, Soils & Parks", 151, 200),
+            ("Part 5: Minerals, Industries, Transport & Census", 201, 250),
+        ],
+    },
+    "polity": {
+        "name": "⚖️ Indian Polity (राजव्यवस्था)",
+        "path": "content/social_science/polity.json",
+        "chapters": [
+            ("Part 1: Constitutional History, Preamble & Citizenship", 1, 50),
+            ("Part 2: Fundamental Rights, Writs, DPSP & Duties", 51, 100),
+            ("Part 3: Union Executive & Parliament (LS & RS)", 101, 150),
+            ("Part 4: Judiciary, State Govt & Emergency", 151, 200),
+            ("Part 5: Panchayati Raj, Commissions & Amendments", 201, 250),
+        ],
+    },
+    "economics": {
+        "name": "📈 Economics (अर्थशास्त्र)",
+        "path": "content/social_science/economics.json",
+        "chapters": [
+            ("Part 1: Basic Concepts, GDP, Plans & Poverty", 1, 50),
+            ("Part 2: Money, Banking, RBI & Inflation", 51, 100),
+            ("Part 3: Union Budget, Fiscal Policy & GST", 101, 150),
+            ("Part 4: Stock Market, SEBI, Trade & IMF/WTO", 151, 200),
+            ("Part 5: Agriculture, MSP, Schemes & Terminology", 201, 250),
         ],
     },
     "computer": {
-        "name": "💻 कंप्यूटर (Computer)",
-        "sections": [
-            ("computer", "💻 कंप्यूटर", "computer.json"),
+        "name": "💻 Computer (कंप्यूटर)",
+        "path": "content/computer/computer.json",
+        "chapters": [
+            ("Part 1: Fundamentals, History & Generations", 1, 50),
+            ("Part 2: Architecture, CPU, Memory & I/O Devices", 51, 100),
+            ("Part 3: Operating Systems, Software & MS Office", 101, 150),
+            ("Part 4: Computer Networks, Internet & Security", 151, 200),
+            ("Part 5: DBMS, Languages, AI & Full Forms", 201, 250),
+        ],
+    },
+    "hindi": {
+        "name": "अ Hindi (हिंदी व्याकरण)",
+        "path": "content/hindi.json",
+        "chapters": [
+            ("Part 1: हिंदी भाषा का विकास, वर्णमाला एवं संधि", 1, 50),
+            ("Part 2: समास एवं शब्द भेद (तत्सम-तद्भव)", 51, 100),
+            ("Part 3: संज्ञा, सर्वनाम, विशेषण, क्रिया, काल एवं वाच्य", 101, 150),
+            ("Part 4: उपसर्ग, प्रत्यय, वर्तनी, पर्यायवाची एवं विलोम", 151, 200),
+            ("Part 5: मुहावरे, रस, छंद, अलंकार एवं साहित्य", 201, 250),
+        ],
+    },
+    "english": {
+        "name": "🔤 English Grammar",
+        "path": "content/english.json",
+        "chapters": [
+            ("Part 1: Parts of Speech (Noun, Pronoun, Adj, Adv)", 1, 50),
+            ("Part 2: Verbs, Tenses & Subject-Verb Agreement", 51, 100),
+            ("Part 3: Articles, Prepositions, Voice & Narration", 101, 150),
+            ("Part 4: Synonyms, Antonyms & One-Word Sub.", 151, 200),
+            ("Part 5: Idioms, Spelling & Error Spotting", 201, 250),
         ],
     },
 }
 
-def get_content_root():
-    for folder in CONTENT_ROOT_CANDIDATES:
-        if folder.is_dir():
-            return folder
-    return CONTENT_ROOT_CANDIDATES[0]
+ACTIVE_QUIZZES = {}
+POLL_MAP = {}
 
-def load_content():
-    """उपलब्ध JSON फाइलें पढ़ें; missing या invalid फाइल से पूरा Bot बंद नहीं होगा."""
-    root = get_content_root()
-    loaded = {}
-
-    for subject_key, subject_info in CONTENT_LAYOUT.items():
-        sections = []
-        for section_id, section_name, filename in subject_info["sections"]:
-            file_path = root / subject_key / filename
-            if not file_path.is_file():
-                log.info("Content अभी upload नहीं है, छोड़ रहे हैं: %s", file_path)
-                continue
-
-            try:
-                with file_path.open("r", encoding="utf-8") as f:
-                    data = json.load(f)
-
-                chapters = data.get("chapters", []) if isinstance(data, dict) else []
-                if not isinstance(chapters, list) or not chapters:
-                    log.warning("इस JSON में chapters की सूची खाली/गलत है: %s", file_path)
-                    continue
-
-                valid_chapters = []
-                for index, chapter in enumerate(chapters, 1):
-                    if not isinstance(chapter, dict):
-                        continue
-                    if not chapter.get("id"):
-                        chapter["id"] = str(index)
-                    if not chapter.get("name"):
-                        chapter["name"] = f"अध्याय {index}"
-                    if not isinstance(chapter.get("theory", []), (list, str)):
-                        chapter["theory"] = []
-                    if not isinstance(chapter.get("questions", []), list):
-                        chapter["questions"] = []
-                    valid_chapters.append(chapter)
-
-                if valid_chapters:
-                    sections.append({
-                        "id": section_id,
-                        "name": section_name,
-                        "chapters": valid_chapters,
-                    })
-                    log.info(
-                        "Loaded %s: %d chapters from %s",
-                        section_id, len(valid_chapters), file_path
-                    )
-            except Exception:
-                log.exception("JSON लोड नहीं हो सकी; बाकी कंटेंट जारी रहेगा: %s", file_path)
-
-        if sections:
-            loaded[subject_key] = {
-                "name": subject_info["name"],
-                "sections": sections,
-            }
-
-    return loaded
-
-CONTENT = load_content()
-
-def refresh_content():
-    """हर विषय सूची खोलते समय फाइलें फिर से पढ़ें, ताकि नई upload दिख सके."""
-    global CONTENT
-    CONTENT = load_content()
-    return CONTENT
-
-
-# एक ग्रुप में एक समय पर केवल एक लाइव टेस्ट।
-# Live test state RAM में रहती है; Bot restart होने पर active quiz समाप्त हो जाएगा।
-active_group_tests = {}
-last_group_results = {}
-user_practice = {}
-
-
-# ---------------------------------------------------------
-# DATABASE
-# ---------------------------------------------------------
-def db():
-    con = sqlite3.connect(DB_FILE, timeout=20)
-    con.row_factory = sqlite3.Row
-    return con
-
-
+# ================= DATABASE SETUP (RANKING SYSTEM) =================
 def init_db():
-    with db() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS answers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                chat_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                subject TEXT NOT NULL,
-                chapter TEXT NOT NULL,
-                correct INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS participants (
-                chat_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                first_seen TEXT NOT NULL,
-                PRIMARY KEY(chat_id, user_id)
-            )
-        """)
-        con.execute(
-            "CREATE INDEX IF NOT EXISTS idx_answers_chat_user "
-            "ON answers(chat_id, user_id)"
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            full_name TEXT,
+            username TEXT,
+            total_points INTEGER DEFAULT 0,
+            correct_answers INTEGER DEFAULT 0,
+            total_attempted INTEGER DEFAULT 0,
+            quizzes_played INTEGER DEFAULT 0
         )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_scores (
+            user_id INTEGER,
+            subject_key TEXT,
+            chapter_idx INTEGER,
+            best_score INTEGER DEFAULT 0,
+            total_questions INTEGER DEFAULT 50,
+            last_played TEXT,
+            PRIMARY KEY (user_id, subject_key, chapter_idx)
+        )
+    """)
+    conn.commit()
+    conn.close()
 
 
-def record_answer(chat_id, user, subject, chapter, correct):
-    now = datetime.now(timezone.utc).isoformat()
-    display_name = user.first_name or user.username or "विद्यार्थी"
-
-    with db() as con:
-        con.execute("""
-            INSERT INTO participants(chat_id, user_id, username, first_seen)
-            VALUES(?,?,?,?)
-            ON CONFLICT(chat_id, user_id)
-            DO UPDATE SET username=excluded.username
-        """, (chat_id, user.id, display_name, now))
-
-        con.execute("""
-            INSERT INTO answers(
-                chat_id, user_id, username, subject, chapter, correct, created_at
-            ) VALUES(?,?,?,?,?,?,?)
-        """, (
-            chat_id, user.id, display_name,
-            subject, chapter, int(correct), now
-        ))
+def register_user(user):
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO users (user_id, full_name, username)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            full_name = excluded.full_name,
+            username = excluded.username
+    """, (user.id, user.full_name, user.username or ""))
+    conn.commit()
+    conn.close()
 
 
-def leaderboard(chat_id, period="all"):
-    now = datetime.now(timezone.utc)
-    where = "chat_id=?"
-    args = [chat_id]
-
-    if period == "day":
-        where += " AND created_at>=?"
-        args.append((now - timedelta(days=1)).isoformat())
-    elif period == "week":
-        where += " AND created_at>=?"
-        args.append((now - timedelta(days=7)).isoformat())
-
-    with db() as con:
-        rows = con.execute(f"""
-            SELECT user_id,
-                   COALESCE(username, 'विद्यार्थी') AS username,
-                   COUNT(*) AS attempted,
-                   COALESCE(SUM(correct), 0) AS score
-            FROM answers
-            WHERE {where}
-            GROUP BY user_id
-            ORDER BY score DESC, attempted ASC
-            LIMIT 10
-        """, args).fetchall()
-    return rows
+def record_answer(user, is_correct: bool):
+    register_user(user)
+    points = 4 if is_correct else -1
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute("""
+        UPDATE users
+        SET total_points = MAX(0, total_points + ?),
+            correct_answers = correct_answers + ?,
+            total_attempted = total_attempted + 1
+        WHERE user_id = ?
+    """, (points, 1 if is_correct else 0, user.id))
+    conn.commit()
+    conn.close()
 
 
-# ---------------------------------------------------------
-# CONTENT HELPERS
-# content.json का format: subject -> name, chapters[]
-# हर chapter में id, name, theory, questions[] होने चाहिए।
-# ---------------------------------------------------------
-def iter_chapters(subject):
-    """Nested Subject -> Sections -> Chapters; legacy flat format also supported."""
-    item = CONTENT.get(subject, {})
-    if item.get("sections"):
-        for section in item.get("sections", []):
-            for chapter in section.get("chapters", []):
-                yield section, chapter
-    else:
-        for chapter in item.get("chapters", []):
-            yield {"id": "general", "name": "सामान्य"}, chapter
+def save_chapter_result(user, subject_key: str, chapter_idx: int, score: int, total_q: int):
+    register_user(user)
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute("UPDATE users SET quizzes_played = quizzes_played + 1 WHERE user_id = ?", (user.id,))
+    cur.execute("""
+        INSERT INTO chapter_scores (user_id, subject_key, chapter_idx, best_score, total_questions, last_played)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, subject_key, chapter_idx) DO UPDATE SET
+            best_score = MAX(chapter_scores.best_score, excluded.best_score),
+            last_played = excluded.last_played
+    """, (user.id, subject_key, chapter_idx, score, total_q, datetime.now().strftime("%Y-%m-%d %H:%M")))
+    conn.commit()
+    conn.close()
 
 
-def subjects_keyboard():
-    rows = []
-    for key, item in CONTENT.items():
-        rows.append([InlineKeyboardButton(item.get("name", key), callback_data=f"sub:{key}")])
-    return InlineKeyboardMarkup(rows)
+# ================= QUESTION LOADER (AUTO-PATH FALLBACK) =================
+def load_chapter_questions(subject_key: str, chapter_idx: int):
+    subj = SUBJECTS[subject_key]
+    primary_path = subj["path"]
+    fallback_path = os.path.join("content", os.path.basename(primary_path))
 
-
-def sections_keyboard(subject):
-    item = CONTENT.get(subject)
-    if not item:
+    file_path = primary_path if os.path.exists(primary_path) else fallback_path
+    if not os.path.exists(file_path):
+        logger.error(f"File not found at {primary_path} or {fallback_path}")
         return None
-    sections = item.get("sections", [])
-    if not sections:
-        return chapters_keyboard(subject)
-    rows = [[InlineKeyboardButton(sec.get("name", sec["id"]), callback_data=f"sec:{subject}:{sec['id']}")] for sec in sections]
-    rows.append([InlineKeyboardButton("⬅️ विषय", callback_data="home")])
-    return InlineKeyboardMarkup(rows)
+
+    with open(file_path, "r", encoding="utf-8") as f:
+        all_questions = json.load(f)
+
+    _, start_id, end_id = subj["chapters"][chapter_idx]
+    return [q for q in all_questions if start_id <= q["id"] <= end_id]
 
 
-def chapters_keyboard(subject, section_id=None):
-    item = CONTENT.get(subject)
-    if not item:
-        return None
-    if item.get("sections"):
-        section = next((x for x in item["sections"] if str(x.get("id")) == str(section_id)), None)
-        if not section:
-            return sections_keyboard(subject)
-        chapters = section.get("chapters", [])
-        rows = [[InlineKeyboardButton(ch.get("name", ch["id"]), callback_data=f"ch:{subject}:{ch['id']}")] for ch in chapters]
-        rows.append([InlineKeyboardButton("⬅️ Sections", callback_data=f"sub:{subject}")])
-    else:
-        chapters = item.get("chapters", [])
-        rows = [[InlineKeyboardButton(ch.get("name", ch["id"]), callback_data=f"ch:{subject}:{ch['id']}")] for ch in chapters]
-        rows.append([InlineKeyboardButton("⬅️ विषय", callback_data="home")])
-    return InlineKeyboardMarkup(rows)
+# ================= BOT MENUS & HANDLERS =================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    register_user(user)
 
-
-def find_chapter(subject, chapter_id):
-    for _, chapter in iter_chapters(subject):
-        if str(chapter.get("id")) == str(chapter_id):
-            return chapter
-    return None
-
-
-def chapter_theory_text(chapter):
-    parts = []
-    theory = chapter.get("theory", [])
-    if isinstance(theory, str):
-        return theory
-    for block in theory:
-        title = block.get("title", "महत्वपूर्ण बिंदु")
-        body = block.get("content", "")
-        parts.append(f"📌 **{title}**\n{body}")
-    return "\n\n".join(parts) or "इस अध्याय की थ्योरी शीघ्र जोड़ी जाएगी।"
-
-
-def split_text(text, limit=3500):
-    chunks, current = [], ""
-    for paragraph in text.split("\n\n"):
-        candidate = paragraph if not current else current + "\n\n" + paragraph
-        if len(candidate) > limit and current:
-            chunks.append(current)
-            current = paragraph
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
-    return chunks or ["थ्योरी उपलब्ध नहीं है।"]
-
-def safe_user_name(user):
-    return user.first_name or user.username or "विद्यार्थी"
-
-
-# ---------------------------------------------------------
-# ADMIN CHECK
-# ---------------------------------------------------------
-async def is_admin(client, chat_id, user_id):
-    try:
-        member = await client.get_chat_member(chat_id, user_id)
-        return str(member.status).lower().split(".")[-1] in ("administrator", "owner", "creator")
-    except Exception:
-        return False
-
-
-# ---------------------------------------------------------
-# BASIC COMMANDS
-# ---------------------------------------------------------
-@app.on_message(filters.command("start"))
-async def start(_, message):
+    keyboard = [
+        [InlineKeyboardButton("📚 Start Chapter-Wise Quiz", callback_data="menu_subjects")],
+        [
+            InlineKeyboardButton("🏆 Global Ranking", callback_data="menu_leaderboard"),
+            InlineKeyboardButton("📊 My Rank & Stats", callback_data="menu_mystats"),
+        ],
+    ]
     text = (
-        "📚 **Pandey Quiz Bot में आपका स्वागत है!**\n\n"
-        "विषय और अध्याय के अनुसार थ्योरी पढ़ें और अभ्यास Quiz दें।\n\n"
-        "शुरू करने के लिए /subjects दबाएँ।"
-    )
-    await message.reply_text(
-        text,
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📚 विषय देखें", callback_data="home")],
-            [InlineKeyboardButton("📊 मेरी प्रगति", callback_data="mystats")]
-        ])
-    )
-
-
-@app.on_message(filters.command(["help", "commands"]))
-async def help_cmd(_, message):
-    await message.reply_text(
-        "**Pandey Quiz Bot — Commands**\n\n"
-        "/start — बॉट शुरू करें\n"
-        "/subjects — सभी विषय देखें\n"
-        "/chapters — अध्याय चुनें\n"
-        "/theory — थ्योरी देखने का तरीका\n"
-        "/quiz — अभ्यास Quiz शुरू करने का तरीका\n"
-        "/groupquiz — पूरे Chapter का Live Quiz शुरू करें (Admin)\n"
-        "/quizstop — Live Quiz रोकें (Admin)\n"
-        "/quizresult — Live/अंतिम Quiz आँकड़े (Admin)\n"
-        "/leaderboard — Top 10 रैंकिंग\n"
-        "/mystats — अपनी प्रगति देखें\n\n"
-        "**Group Quiz उदाहरण:**\n"
-        "`/groupquiz science 1 20`\n"
-        "उपलब्ध Chapter के सभी प्रश्न आएँगे; डिफॉल्ट Timer 15 सेकंड प्रति प्रश्न।\n"
-        "Timer: 10, 15, 20, 30 या 60 सेकंड।"
-    )
-
-
-@app.on_message(filters.command("subjects"))
-async def subjects_cmd(_, message):
-    refresh_content()
-    if not CONTENT:
-        return await message.reply_text("अभी कोई विषय अपलोड नहीं है।")
-    await message.reply_text(
-        "📚 **अपना विषय चुनें:**",
-        reply_markup=subjects_keyboard()
-    )
-
-
-@app.on_message(filters.command("chapters"))
-async def chapters_cmd(_, message):
-    refresh_content()
-    await message.reply_text(
-        "पहले विषय चुनें:",
-        reply_markup=subjects_keyboard()
-    )
-
-
-@app.on_callback_query(filters.regex(r"^home$"))
-async def home_cb(_, query):
-    refresh_content()
-    if not CONTENT:
-        await query.message.edit_text("अभी कोई विषय अपलोड नहीं है।")
-        return await query.answer()
-    await query.message.edit_text(
-        "📚 **अपना विषय चुनें:**",
-        reply_markup=subjects_keyboard()
-    )
-    await query.answer()
-
-
-@app.on_callback_query(filters.regex(r"^sub:"))
-async def subject_cb(_, query):
-    refresh_content()
-    subject = query.data.split(":", 1)[1]
-    item = CONTENT.get(subject)
-    if not item:
-        return await query.answer("विषय नहीं मिला।", show_alert=True)
-    await query.message.edit_text(
-        f"**{item.get('name', subject)}**\nअपना Section चुनें:",
-        reply_markup=sections_keyboard(subject)
-    )
-    await query.answer()
-
-
-@app.on_callback_query(filters.regex(r"^sec:"))
-async def section_cb(_, query):
-    _, subject, section_id = query.data.split(":", 2)
-    await query.message.edit_text(
-        "📚 **अपना Chapter चुनें:**",
-        reply_markup=chapters_keyboard(subject, section_id)
-    )
-    await query.answer()
-
-
-@app.on_callback_query(filters.regex(r"^ch:"))
-async def chapter_cb(_, query):
-    _, subject, chapter_id = query.data.split(":", 2)
-    chapter = find_chapter(subject, chapter_id)
-    if not chapter:
-        return await query.answer("अध्याय नहीं मिला।", show_alert=True)
-    user_practice[query.from_user.id] = {"subject": subject, "chapter": chapter_id, "index": 0, "score": 0}
-    pages = split_text(chapter_theory_text(chapter))
-    await query.message.edit_text(
-        f"📖 **{chapter.get('name', chapter_id)} — Theory (1/{len(pages)})**\n\n{pages[0]}",
-        reply_markup=theory_keyboard(subject, chapter_id, 0, len(pages))
-    )
-    await query.answer()
-
-
-def theory_keyboard(subject, chapter_id, page, total):
-    rows = []
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton("⬅️ पिछला", callback_data=f"th:{subject}:{chapter_id}:{page-1}"))
-    if page < total - 1:
-        nav.append(InlineKeyboardButton("अगला ➡️", callback_data=f"th:{subject}:{chapter_id}:{page+1}"))
-    if nav:
-        rows.append(nav)
-    rows.append([InlineKeyboardButton("📝 पूरे Chapter का Quiz", callback_data=f"practice:{subject}:{chapter_id}")])
-    rows.append([InlineKeyboardButton("⬅️ Chapters", callback_data=f"sub:{subject}")])
-    return InlineKeyboardMarkup(rows)
-
-
-@app.on_callback_query(filters.regex(r"^th:"))
-async def theory_page_cb(_, query):
-    _, subject, chapter_id, page_s = query.data.split(":", 3)
-    chapter = find_chapter(subject, chapter_id)
-    if not chapter:
-        return await query.answer("अध्याय नहीं मिला।", show_alert=True)
-    pages = split_text(chapter_theory_text(chapter))
-    page = max(0, min(int(page_s), len(pages)-1))
-    await query.message.edit_text(
-        f"📖 **{chapter.get('name', chapter_id)} — Theory ({page+1}/{len(pages)})**\n\n{pages[page]}",
-        reply_markup=theory_keyboard(subject, chapter_id, page, len(pages))
-    )
-    await query.answer()
-
-
-# ---------------------------------------------------------
-# INDIVIDUAL PRACTICE QUIZ
-# ---------------------------------------------------------
-async def send_practice_question(chat_id, user_id, message=None):
-    state = user_practice.get(user_id)
-    if not state:
-        return
-
-    chapter = find_chapter(state["subject"], state["chapter"])
-    questions = chapter.get("questions", []) if chapter else []
-    idx = state["index"]
-
-    if idx >= len(questions):
-        result_text = (
-            "✅ **अभ्यास पूरा हुआ!**\n"
-            f"कुल प्रश्न: {len(questions)}\n"
-            f"सही उत्तर: {state['score']}"
-        )
-        if message:
-            await message.edit_text(result_text)
-        else:
-            await app.send_message(chat_id, result_text)
-        user_practice.pop(user_id, None)
-        return
-
-    q = questions[idx]
-    buttons = [
-        [InlineKeyboardButton(
-            f"{chr(65+i)}. {option}",
-            callback_data=f"ans:{idx}:{i}"
-        )]
-        for i, option in enumerate(q["options"])
-    ]
-
-    question_text = f"**प्रश्न {idx+1}/{len(questions)}**\n\n{q['q']}"
-    markup = InlineKeyboardMarkup(buttons)
-
-    if message:
-        await message.edit_text(question_text, reply_markup=markup)
-    else:
-        await app.send_message(chat_id, question_text, reply_markup=markup)
-
-
-@app.on_callback_query(filters.regex(r"^practice:"))
-async def practice_cb(_, query):
-    _, subject, chapter_id = query.data.split(":", 2)
-    chapter = find_chapter(subject, chapter_id)
-
-    if not chapter or not chapter.get("questions"):
-        return await query.answer(
-            "इस अध्याय में अभी प्रश्न उपलब्ध नहीं हैं।",
-            show_alert=True
-        )
-
-    user_practice[query.from_user.id] = {
-        "subject": subject,
-        "chapter": chapter_id,
-        "index": 0,
-        "score": 0
-    }
-
-    await send_practice_question(
-        query.message.chat.id,
-        query.from_user.id,
-        query.message
-    )
-    await query.answer()
-
-
-@app.on_callback_query(filters.regex(r"^ans:"))
-async def answer_cb(_, query):
-    state = user_practice.get(query.from_user.id)
-
-    if not state:
-        return await query.answer(
-            "यह अभ्यास Quiz समाप्त हो चुका है।",
-            show_alert=True
-        )
-
-    try:
-        _, qidx, optidx = query.data.split(":")
-        qidx, optidx = int(qidx), int(optidx)
-    except (ValueError, TypeError):
-        return await query.answer("अमान्य उत्तर।", show_alert=True)
-
-    chapter = find_chapter(state["subject"], state["chapter"])
-    if not chapter:
-        user_practice.pop(query.from_user.id, None)
-        return await query.answer("अध्याय नहीं मिला।", show_alert=True)
-
-    questions = chapter.get("questions", [])
-    if qidx != state["index"] or qidx >= len(questions):
-        return await query.answer(
-            "यह प्रश्न पहले ही पूरा हो चुका है।",
-            show_alert=True
-        )
-
-    q = questions[qidx]
-    if optidx < 0 or optidx >= len(q.get("options", [])):
-        return await query.answer("विकल्प सही नहीं है।", show_alert=True)
-
-    correct = optidx == int(q["answer"])
-    if correct:
-        state["score"] += 1
-
-    record_answer(
-        query.message.chat.id,
-        query.from_user,
-        state["subject"],
-        state["chapter"],
-        correct
-    )
-
-    explanation = q.get("explanation", "")
-    result = (
-        "✅ सही उत्तर!"
-        if correct
-        else f"❌ गलत उत्तर। सही उत्तर: {q['options'][int(q['answer'])]}"
-    )
-
-    state["index"] += 1
-    await query.answer("उत्तर दर्ज हो गया।")
-    await query.message.edit_text(
-        f"{result}\n\n{explanation}\n\nअगला प्रश्न…"
-    )
-    await send_practice_question(
-        query.message.chat.id,
-        query.from_user.id,
-        query.message
-    )
-
-
-# ---------------------------------------------------------
-# GROUP LIVE QUIZ
-# Timer समाप्त होते ही अगला प्रश्न आएगा।
-# हर सदस्य हर प्रश्न का केवल एक उत्तर दे सकता है।
-# ---------------------------------------------------------
-@app.on_message(filters.command("groupquiz") & filters.group)
-async def groupquiz(_, message):
-    if not message.from_user:
-        return await message.reply_text("यह कमांड किसी सदस्य के अकाउंट से चलाएँ।")
-
-    if not await is_admin(_, message.chat.id, message.from_user.id):
-        return await message.reply_text(
-            "यह कमांड केवल ग्रुप एडमिन चला सकते हैं।"
-        )
-
-    parts = (message.text or "").split()
-
-    if len(parts) < 3:
-        return await message.reply_text(
-            "🏁 **Group Live Quiz शुरू करने का तरीका**\n\n"
-            "`/groupquiz subject_key chapter_id [सेकंड]`\n\n"
-            "उदाहरण:\n"
-            "`/groupquiz science 1 20`\n"
-            "`/groupquiz science 1 20`\n\n"
-            "उस Chapter के सभी प्रश्न एक ही Quiz में आएँगे।\n"
-            "Timer: 10, 15, 20, 30 या 60 सेकंड। (डिफ़ॉल्ट 15 सेकंड)"
-        )
-
-    subject, chapter_id = parts[1], parts[2]
-
-    if len(parts) > 4:
-        return await message.reply_text(
-            "अब अलग प्रश्न-संख्या नहीं देनी है। पूरे Chapter के सभी प्रश्न आएँगे।\n"
-            "उदाहरण: `/groupquiz science 1 20`"
-        )
-
-    try:
-        seconds = int(parts[3]) if len(parts) > 3 else 15
-    except ValueError:
-        return await message.reply_text("Timer में केवल 10, 15, 20, 30 या 60 लिखें।")
-
-    if seconds not in (10, 15, 20, 30, 60):
-        return await message.reply_text(
-            "Timer केवल 10, 15, 20, 30 या 60 सेकंड हो सकता है।"
-        )
-
-    chapter = find_chapter(subject, chapter_id)
-    if not chapter or not chapter.get("questions"):
-        return await message.reply_text(
-            "इस अध्याय के प्रश्न उपलब्ध नहीं हैं। Subject key और chapter ID जाँचें।"
-        )
-
-    if message.chat.id in active_group_tests:
-        return await message.reply_text(
-            "इस ग्रुप में पहले से एक Live Quiz चल रहा है।"
-        )
-
-    # एक Chapter के सभी प्रश्न एक ही Quiz में, बिना difficulty या question-count विभाजन के।
-    selected_questions = list(chapter["questions"])
-
-    state = {
-        "subject": subject,
-        "chapter": chapter_id,
-        "chapter_name": chapter.get("name", chapter_id),
-        "questions": selected_questions,
-        "index": 0,
-        "seconds": seconds,
-        "answers": set(),
-        "scores": {},
-        "attempted": {},
-        "participants": {},
-        "running": True,
-        "task": None,
-        "message_id": None,
-        "question_stats": [{"correct": 0, "wrong": 0, "answers": 0} for _ in selected_questions]
-    }
-
-    active_group_tests[message.chat.id] = state
-
-    await message.reply_text(
-        "🏁 **ग्रुप लाइव Quiz शुरू होने वाला है!**\n\n"
-        f"📚 अध्याय: {state['chapter_name']}\n"
-        f"📝 कुल प्रश्न: {len(selected_questions)}\n"
-        f"⏱ हर प्रश्न का समय: {seconds} सेकंड\n\n"
-        "ग्रुप के सभी सदस्य भाग ले सकते हैं।\n"
-        "हर प्रश्न का केवल एक उत्तर स्वीकार होगा।\n"
-        "Timer समाप्त होते ही अगला प्रश्न आएगा।"
-    )
-
-    state["task"] = asyncio.create_task(run_group_question(message.chat.id))
-
-
-async def run_group_question(chat_id):
-    """एक प्रश्न भेजता है, Timer पूरा होने पर अगले प्रश्न पर जाता है."""
-    while True:
-        state = active_group_tests.get(chat_id)
-        if not state or not state["running"]:
-            return
-
-        idx = state["index"]
-        if idx >= len(state["questions"]):
-            await finish_group_test(chat_id)
-            return
-
-        q = state["questions"][idx]
-        buttons = [
-            [InlineKeyboardButton(
-                f"{chr(65+i)}. {option}",
-                callback_data=f"gans:{idx}:{i}"
-            )]
-            for i, option in enumerate(q["options"])
-        ]
-
-        try:
-            msg = await app.send_message(
-                chat_id,
-                f"⏱ **प्रश्न {idx+1}/{len(state['questions'])}**\n"
-                f"समय: {state['seconds']} सेकंड\n\n"
-                f"{q['q']}",
-                reply_markup=InlineKeyboardMarkup(buttons)
-            )
-            state["message_id"] = msg.id
-        except FloodWait as e:
-            await asyncio.sleep(e.value)
-            continue
-        except Exception:
-            log.exception("Group quiz question भेजने में समस्या")
-            await finish_group_test(chat_id, reason="तकनीकी समस्या के कारण")
-            return
-
-        # Timer समाप्त होने तक इसी प्रश्न पर उत्तर लिए जाएँगे।
-        await asyncio.sleep(state["seconds"])
-
-        state = active_group_tests.get(chat_id)
-        if not state or not state["running"]:
-            return
-        if state["index"] != idx:
-            return
-
-        # पुराने प्रश्न के बटन बंद कर दें।
-        try:
-            await app.edit_message_reply_markup(
-                chat_id,
-                msg.id,
-                reply_markup=None
-            )
-        except Exception:
-            pass
-
-        await app.send_message(
-            chat_id,
-            f"⏰ प्रश्न {idx+1} का समय समाप्त!"
-        )
-
-        # Timer पूरा हुआ — उत्तर न देने वाले सदस्य का उत्तर खाली माना जाएगा।
-        state["index"] += 1
-        state["answers"] = set()
-
-        # Loop अगला प्रश्न भेजेगा। अंतिम प्रश्न के बाद परिणाम आएगा।
-
-
-@app.on_callback_query(filters.regex(r"^gans:"))
-async def group_answer_cb(_, query):
-    if not query.message:
-        return await query.answer("यह उत्तर इस चैट में उपलब्ध नहीं है।", show_alert=True)
-
-    chat_id = query.message.chat.id
-    state = active_group_tests.get(chat_id)
-
-    if not state or not state["running"]:
-        return await query.answer(
-            "लाइव Quiz समाप्त हो चुका है।",
-            show_alert=True
-        )
-
-    try:
-        _, qidx, optidx = query.data.split(":")
-        qidx, optidx = int(qidx), int(optidx)
-    except (ValueError, TypeError):
-        return await query.answer("अमान्य विकल्प।", show_alert=True)
-
-    if qidx != state["index"]:
-        return await query.answer(
-            "इस प्रश्न का Timer समाप्त हो गया।",
-            show_alert=True
-        )
-
-    if optidx < 0 or optidx >= len(state["questions"][qidx]["options"]):
-        return await query.answer("विकल्प सही नहीं है।", show_alert=True)
-
-    user_id = query.from_user.id
-    if user_id in state["answers"]:
-        return await query.answer(
-            "आपका उत्तर पहले ही दर्ज हो चुका है।",
-            show_alert=True
-        )
-
-    q = state["questions"][qidx]
-    correct = optidx == int(q["answer"])
-
-    state["answers"].add(user_id)
-    state["participants"][user_id] = safe_user_name(query.from_user)
-    state["attempted"][user_id] = state["attempted"].get(user_id, 0) + 1
-    state["scores"].setdefault(user_id, 0)
-
-    state["question_stats"][qidx]["answers"] += 1
-    if correct:
-        state["scores"][user_id] += 1
-        state["question_stats"][qidx]["correct"] += 1
-    else:
-        state["question_stats"][qidx]["wrong"] += 1
-
-    record_answer(
-        chat_id,
-        query.from_user,
-        state["subject"],
-        state["chapter"],
-        correct
-    )
-
-    await query.answer(
-        "✅ सही उत्तर दर्ज!" if correct else "उत्तर दर्ज हो गया।",
-        show_alert=False
-    )
-
-
-async def finish_group_test(chat_id, reason=""):
-    state = active_group_tests.get(chat_id)
-    if not state:
-        return
-
-    state["running"] = False
-    active_group_tests.pop(chat_id, None)
-
-    last_group_results[chat_id] = state
-    participants = state["participants"]
-    scores = state["scores"]
-    attempted = state["attempted"]
-
-    if not participants:
-        await app.send_message(
-            chat_id,
-            f"🏁 **ग्रुप Quiz समाप्त!** {reason}\n\n"
-            "किसी सदस्य ने उत्तर नहीं दिया।"
-        )
-        return
-
-    ranking = sorted(
-        participants.keys(),
-        key=lambda uid: (
-            scores.get(uid, 0),
-            -attempted.get(uid, 0),
-            participants.get(uid, "")
-        ),
-        reverse=True
-    )
-
-    total_questions = len(state["questions"])
-    total_answers = sum(attempted.values())
-    total_correct = sum(scores.values())
-    total_wrong = total_answers - total_correct
-
-    lines = [
-        "🏆 **ग्रुप लाइव Quiz का अंतिम परिणाम**",
-        "",
-        f"📚 अध्याय: {state['chapter_name']}",
-        f"📝 कुल प्रश्न: {total_questions}",
-        f"👥 भाग लेने वाले सदस्य: {len(participants)}",
-        f"📨 कुल उत्तर: {total_answers}",
-        f"✅ सही उत्तर: {total_correct}",
-        f"❌ गलत उत्तर: {total_wrong}",
-        "",
-        "🥇 **रैंकिंग — Top 10**"
-    ]
-
-    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
-    for position, uid in enumerate(ranking[:10], 1):
-        name = participants.get(uid, "विद्यार्थी")
-        score = scores.get(uid, 0)
-        tried = attempted.get(uid, 0)
-        medal = medals.get(position, f"{position}.")
-        lines.append(
-            f"{medal} {name} — **{score}/{total_questions}** "
-            f"(उत्तर दिए: {tried})"
-        )
-
-    lines.extend(["", "📊 **प्रश्नवार सही/गलत आँकड़े**"])
-    for i, stat in enumerate(state.get("question_stats", []), 1):
-        lines.append(f"प्रश्न {i}: ✅ {stat['correct']} | ❌ {stat['wrong']} | उत्तर {stat['answers']}")
-
-    if reason:
-        lines.extend(["", reason])
-
-    await app.send_message(chat_id, "\n".join(lines))
-
-
-@app.on_message(filters.command("quizstop") & filters.group)
-async def quizstop(_, message):
-    if not message.from_user:
-        return
-
-    if not await is_admin(_, message.chat.id, message.from_user.id):
-        return await message.reply_text(
-            "यह कमांड केवल ग्रुप एडमिन चला सकते हैं।"
-        )
-
-    state = active_group_tests.get(message.chat.id)
-    if not state:
-        return await message.reply_text("कोई Live Quiz नहीं चल रहा।")
-
-    state["running"] = False
-
-    task = state.get("task")
-    if task and task is not asyncio.current_task():
-        task.cancel()
-
-    await finish_group_test(message.chat.id, reason="एडमिन ने Quiz रोक दिया।")
-
-
-# ---------------------------------------------------------
-# RESULTS, LEADERBOARD AND USER STATS
-# ---------------------------------------------------------
-@app.on_message(
-    filters.command("leaderboard") &
-    (filters.group | filters.private)
+        f"नमस्ते **{user.first_name}**! 🙏\n\n"
+        "🎯 **PandeyQuizBot — Chapter-Wise Bilingual Quiz** में आपका स्वागत है।\n"
+"यहाँ 10 विषयों के 50 चैप्टर्स (2,500+ प्रश्न) उपलब्ध हैं।\n\n"
+"📌 नियम (Rules):\n"
+"• प्रत्येक प्रश्न के लिए 15 सेकंड का समय मिलेगा।\n"
+"• सही उत्तर: +4 अंक | गलत उत्तर: -1 अंक\n"
+"• क्विज़ बीच में रोकने के लिए /stop लिखें।"
 )
-async def leaderboard_cmd(_, message):
-    rows = leaderboard(message.chat.id, "all")
+if update.message:
+await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+else:
+await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+async def show_subjects(update: Update, context: ContextTypes.DEFAULT_TYPE):
+query = update.callback_query
+await query.answer()
+keyboard = []
+keys = list(SUBJECTS.keys())
+for i in range(0, len(keys), 2):
+row = [InlineKeyboardButton(SUBJECTS[keys[i]]["name"], callback_data=f"subj_{keys[i]}")]
+if i + 1 < len(keys):
+row.append(InlineKeyboardButton(SUBJECTS[keys[i + 1]]["name"], callback_data=f"subj_{keys[i + 1]}"))
+keyboard.append(row)
+keyboard.append([InlineKeyboardButton("🔙 Main Menu", callback_data="home")])
+await query.edit_message_text(
+"📚 अपना विषय चुनें (Select a Subject):",
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+async def show_chapters(update: Update, context: ContextTypes.DEFAULT_TYPE):
+query = update.callback_query
+await query.answer()
+subject_key = query.data.replace("subj_", "")
+subj = SUBJECTS[subject_key]
+user_id = query.from_user.id
+conn = sqlite3.connect(DB_FILE)
+cur = conn.cursor()
+cur.execute(
+"SELECT chapter_idx, best_score, total_questions FROM chapter_scores WHERE user_id = ? AND subject_key = ?",
+(user_id, subject_key),
+)
+scores = {row[0]: f"⭐ {row[1]}/{row[2]}" for row in cur.fetchall()}
+conn.close()
+keyboard = []
+for idx, (chap_name, , ) in enumerate(subj["chapters"]):
+badge = f" [{scores[idx]}]" if idx in scores else ""
+keyboard.append([
+InlineKeyboardButton(f"📖 {chap_name}{badge}", callback_data=f"chap{subject_key}{idx}")
+])
+keyboard.append([
+InlineKeyboardButton("🏅 Subject Toppers", callback_data=f"subrank_{subject_key}"),
+InlineKeyboardButton("🔙 Subjects", callback_data="menu_subjects"),
+])
+await query.edit_message_text(
+f"{subj['name']}\n\nनीचे दिए गए किसी भी Chapter (50 Questions) को चुनें:",
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+async def start_chapter_quiz(update: Update, context: ContextTypes.DEFAULT_TYPE):
+query = update.callback_query
+await query.answer()
+chat_id = query.message.chat_id
+if chat_id in ACTIVE_QUIZZES and ACTIVE_QUIZZES[chat_id]["running"]:
+await query.message.reply_text("⚠️ इस चैट में पहले से एक क्विज़ चल रहा है! उसे रोकने के लिए /stop दबाएँ।", parse_mode="Markdown")
+return
+parts = query.data.split("_")
+subject_key = parts[1]
+chapter_idx = int(parts[2])
+try:
+questions = load_chapter_questions(subject_key, chapter_idx)
+except json.JSONDecodeError as e:
+await query.message.reply_text(
+f"❌ {SUBJECTS[subject_key]['path']} में JSON Syntax Error है (Line {e.lineno})। कृपया इसे ठीक करें।",
+parse_mode="Markdown",
+)
+return
+if not questions:
+await query.message.reply_text(
+f"❌ {SUBJECTS[subject_key]['path']} फाइल नहीं मिली या इस चैप्टर में प्रश्न उपलब्ध नहीं हैं।",
+parse_mode="Markdown",
+)
+return
+chap_name = SUBJECTS[subject_key]["chapters"][chapter_idx][0]
+ACTIVE_QUIZZES[chat_id] = {
+"running": True,
+"subject_key": subject_key,
+"chapter_idx": chapter_idx,
+"chap_name": chap_name,
+"questions": questions,
+"current_idx": 0,
+"scores": {},
+"answered_in_q": set(),
+}
+await query.edit_message_text(
+f"🚀 क्विज़ शुरू हो रहा है!\n\n"
+f"📚 विषय: {SUBJECTS[subject_key]['name']}\n"
+f"📖 अध्याय: {chap_name}\n"
+f"❓ कुल प्रश्न: {len(questions)} | ⏱ समय: {POLL_TIME} सेकंड/प्रश्न\n\n"
+"तैयार हो जाइए! पहला प्रश्न 3 सेकंड में आ रहा है...",
+parse_mode="Markdown",
+)
+asyncio.create_task(run_quiz_loop(chat_id, context))
+async def run_quiz_loop(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
+await asyncio.sleep(3)
+session = ACTIVE_QUIZZES.get(chat_id)
+if not session:
+return
+questions = session["questions"]
+total = len(questions)
+for idx, q in enumerate(questions):
+if not ACTIVE_QUIZZES.get(chat_id) or not ACTIVE_QUIZZES[chat_id]["running"]:
+return
+session["current_idx"] = idx
+session["answered_in_q"] = set()
+q_text = f"Q.{idx + 1}/{total} | {q['question']}"[:298]
+options = [str(opt)[:98] for opt in q["options"]]
+explanation = str(q.get("explanation", ""))[:198]
+try:
+msg = await context.bot.send_poll(
+chat_id=chat_id,
+question=q_text,
+options=options,
+type=Poll.QUIZ,
+correct_option_id=q["answer"],
+explanation=explanation if explanation else None,
+is_anonymous=False,
+open_period=POLL_TIME,
+)
+POLL_MAP[msg.poll.id] = {
+"chat_id": chat_id,
+"q_index": idx,
+"correct_option": q["answer"],
+}
+except Exception as e:
+logger.error(f"Error sending poll: {e}")
+continue
+await asyncio.sleep(POLL_TIME + 1.5)
+if ACTIVE_QUIZZES.get(chat_id) and ACTIVE_QUIZZES[chat_id]["running"]:
+await finish_quiz(chat_id, context, stopped_early=False)
+async def handle_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+answer = update.poll_answer
+poll_id = answer.poll_id
+user = answer.user
+if poll_id not in POLL_MAP:
+return
+meta = POLL_MAP[poll_id]
+chat_id = meta["chat_id"]
+session = ACTIVE_QUIZZES.get(chat_id)
+if not session or not session["running"]:
+return
+if user.id in session["answered_in_q"]:
+return
+session["answered_in_q"].add(user.id)
+selected = answer.option_ids[0] if answer.option_ids else -1
+is_correct = selected == meta["correct_option"]
+if user.id not in session["scores"]:
+session["scores"][user.id] = {"user": user, "correct": 0, "wrong": 0}
+if is_correct:
+session["scores"][user.id]["correct"] += 1
+else:
+session["scores"][user.id]["wrong"] += 1
+record_answer(user, is_correct)
+async def finish_quiz(chat_id: int, context: ContextTypes.DEFAULT_TYPE, stopped_early: bool = False):
+session = ACTIVE_QUIZZES.pop(chat_id, None)
+if not session:
+return
+total_asked = (session["current_idx"] + 1) if stopped_early else len(session["questions"])
+scores = session["scores"]
+status_title = "🛑 क्विज़ बीच में रोक दिया गया!" if stopped_early else "🎉 अध्याय क्विज़ समाप्त (Chapter Completed)!"
+lines = [
+status_title,
+f"📚 विषय: {SUBJECTS[session['subject_key']]['name']}",
+f"📖 अध्याय: {session['chap_name']}",
+f"📝 पूछे गए प्रश्न: {total_asked}/{len(session['questions'])}\n",
+"🏆 इस क्विज़ की रैंकिंग (Quiz Leaderboard):",
+]
+if not scores:
+lines.append("किसी भी प्रतिभागी ने उत्तर नहीं दिया।")
+else:
+ranked = sorted(
+scores.values(),
+key=lambda x: (x["correct"] * 4 - x["wrong"], x["correct"]),
+reverse=True,
+)
+medals = ["🥇", "🥈", "🥉"]
+for rank_idx, entry in enumerate(ranked):
+u = entry["user"]
+pts = max(0, entry["correct"] * 4 - entry["wrong"])
+medal = medals[rank_idx] if rank_idx < 3 else f"#{rank_idx + 1}"
+lines.append(
+f"{medal} {u.full_name} — ✅ {entry['correct']} | ❌ {entry['wrong']} | 🎯 {pts} pts"
+)
+save_chapter_result(
+u,
+session["subject_key"],
+session["chapter_idx"],
+entry["correct"],
+len(session["questions"]),
+)
+keyboard = [
+[
+InlineKeyboardButton("🔄 Replay Chapter", callback_data=f"chap_{session['subject_key']}{session['chapter_idx']}"),
+InlineKeyboardButton("📖 Next Chapter", callback_data=f"subj{session['subject_key']}"),
+],
+[InlineKeyboardButton("🏆 Global Ranking", callback_data="menu_leaderboard")],
+]
+await context.bot.send_message(
+chat_id=chat_id,
+text="\n".join(lines),
+reply_markup=InlineKeyboardMarkup(keyboard),
+parse_mode="Markdown",
+)
+async def stop_quiz(update: Update, context: ContextTypes.DEFAULT_TYPE):
+chat_id = update.effective_chat.id
+if chat_id in ACTIVE_QUIZZES and ACTIVE_QUIZZES[chat_id]["running"]:
+ACTIVE_QUIZZES[chat_id]["running"] = False
+await finish_quiz(chat_id, context, stopped_early=True)
+else:
+await update.message.reply_text("ℹ️ अभी कोई सक्रिय क्विज़ नहीं चल रहा है। नया क्विज़ शुरू करने के लिए /start दबाएँ।")
 
-    if not rows:
-        return await message.reply_text("अभी कोई स्कोर उपलब्ध नहीं है।")
+================= RANKING & LEADERBOARD VIEWS =================
 
-    lines = ["🏆 **Leaderboard — Top 10**", ""]
-    for i, row in enumerate(rows, 1):
-        lines.append(
-            f"{i}. {row['username']} — "
-            f"{row['score']} सही / {row['attempted']} प्रयास"
-        )
+async def show_global_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
+conn = sqlite3.connect(DB_FILE)
+cur = conn.cursor()
+cur.execute("""
+SELECT user_id, full_name, total_points, correct_answers, total_attempted
+FROM users
+WHERE total_attempted > 0
+ORDER BY total_points DESC, correct_answers DESC
+LIMIT 15
+""")
+rows = cur.fetchall()
+conn.close()
+lines = ["🏆 GLOBAL LEADERBOARD (Top 15 Rankers) 🏆\n"]
+if not rows:
+lines.append("अभी तक किसी ने क्विज़ नहीं खेला है। पहले टॉपर बनें!")
+else:
+medals = ["🥇", "🥈", "🥉"]
+for i, (_, name, pts, corr, att) in enumerate(rows):
+acc = round((corr / att) * 100, 1) if att > 0 else 0
+badge = medals[i] if i < 3 else f"#{i + 1}"
+lines.append(f"{badge} {name} — {pts} pts (✅ {corr}/{att} | {acc}%)")
+keyboard = [
+[InlineKeyboardButton("📊 My Rank & Stats", callback_data="menu_mystats")],
+[InlineKeyboardButton("🔙 Main Menu", callback_data="home")],
+]
+text = "\n".join(lines)
+if update.callback_query:
+await update.callback_query.answer()
+await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+else:
+await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+async def show_subject_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
+query = update.callback_query
+await query.answer()
+subject_key = query.data.replace("subrank_", "")
+subj_name = SUBJECTS[subject_key]["name"]
+conn = sqlite3.connect(DB_FILE)
+cur = conn.cursor()
+cur.execute("""
+SELECT u.full_name, SUM(cs.best_score) as total_best, COUNT(cs.chapter_idx) as chaps
+FROM chapter_scores cs
+JOIN users u ON cs.user_id = u.user_id
+WHERE cs.subject_key = ?
+GROUP BY cs.user_id
+ORDER BY total_best DESC
+LIMIT 10
+""", (subject_key,))
+rows = cur.fetchall()
+conn.close()
+lines = [f"🏅 Top Rankers — {subj_name}\n"]
+if not rows:
+lines.append("इस विषय में अभी तक कोई रिकॉर्ड नहीं है।")
+else:
+medals = ["🥇", "🥈", "🥉"]
+for i, (name, total_best, chaps) in enumerate(rows):
+badge = medals[i] if i < 3 else f"#{i + 1}"
+lines.append(f"{badge} {name} — {total_best}/250 ({chaps} Chapters)")
+keyboard = [[InlineKeyboardButton("🔙 Back to Chapters", callback_data=f"subj_{subject_key}")]]
+await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+user = update.effective_user
+register_user(user)
+conn = sqlite3.connect(DB_FILE)
+cur = conn.cursor()
+cur.execute("SELECT total_points, correct_answers, total_attempted, quizzes_played FROM users WHERE user_id = ?", (user.id,))
+pts, corr, att, played = cur.fetchone()
+cur.execute("SELECT COUNT(*) + 1 FROM users WHERE total_points > ?", (pts,))
+global_rank = cur.fetchone()[0]
+cur.execute("SELECT COUNT(*) FROM users WHERE total_attempted > 0")
+total_players = max(1, cur.fetchone()[0])
+cur.execute("SELECT COUNT(*) FROM chapter_scores WHERE user_id = ?", (user.id,))
+chapters_done = cur.fetchone()[0]
+conn.close()
+accuracy = round((corr / att) * 100, 2) if att > 0 else 0.0
+text = (
+f"📊 आपका रैंकिंग कार्ड (Your Profile & Rank)\n\n"
+f"👤 नाम: {user.full_name}\n"
+f"🌍 Global Rank: #{global_rank} (कुल {total_players} छात्रों में)\n"
+f"🎯 कुल अंक (Total Points): {pts} pts\n"
+f"✅ सही उत्तर: {corr} / {att} ({accuracy}% Accuracy)\n"
+f"📖 पूर्ण किए गए अध्यायों की संख्या: {chapters_done} / 50\n"
+f"🎮 खेले गए क्विज़: {played}"
+)
+keyboard = [
+[InlineKeyboardButton("🏆 Global Leaderboard", callback_data="menu_leaderboard")],
+[InlineKeyboardButton("🔙 Main Menu", callback_data="home")],
+]
+if update.callback_query:
+await update.callback_query.answer()
+await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+else:
+await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
 
-    await message.reply_text("\n".join(lines))
+================= MAIN ENTRY POINT =================
 
-
-@app.on_message(filters.command("quizresult") & filters.group)
-async def quizresult_cmd(_, message):
-    if not message.from_user or not await is_admin(_, message.chat.id, message.from_user.id):
-        return await message.reply_text("यह कमांड केवल ग्रुप एडमिन चला सकते हैं।")
-    state = active_group_tests.get(message.chat.id) or last_group_results.get(message.chat.id)
-    if not state:
-        return await message.reply_text("इस ग्रुप में अभी तक कोई Quiz Result उपलब्ध नहीं है।")
-    lines = ["📊 **Group Quiz Result / Live Status**", f"अध्याय: {state.get('chapter_name', state.get('chapter'))}"]
-    lines.append(f"प्रश्न: {state.get('index', 0)}/{len(state.get('questions', []))}")
-    lines.append(f"भाग लेने वाले: {len(state.get('participants', {}))}")
-    lines.append("")
-    for i, stat in enumerate(state.get("question_stats", []), 1):
-        lines.append(f"प्रश्न {i}: ✅ {stat['correct']} | ❌ {stat['wrong']} | उत्तर {stat['answers']}")
-    if state.get("participants"):
-        lines.extend(["", "🏆 **Top 10**"])
-        ranking = sorted(state["participants"], key=lambda uid: state["scores"].get(uid, 0), reverse=True)
-        for pos, uid in enumerate(ranking[:10], 1):
-            lines.append(f"{pos}. {state['participants'][uid]} — {state['scores'].get(uid, 0)} सही")
-    await message.reply_text("\n".join(lines))
-
-
-@app.on_message(filters.command("mystats"))
-async def mystats(_, message):
-    if not message.from_user:
-        return
-
-    with db() as con:
-        row = con.execute("""
-            SELECT COUNT(*) AS attempted,
-                   COALESCE(SUM(correct), 0) AS score
-            FROM answers
-            WHERE chat_id=? AND user_id=?
-        """, (message.chat.id, message.from_user.id)).fetchone()
-
-    wrong = row["attempted"] - row["score"]
-    await message.reply_text(
-        "📊 **आपकी प्रगति**\n"
-        f"कुल प्रयास: {row['attempted']}\n"
-        f"सही उत्तर: {row['score']}\n"
-        f"गलत उत्तर: {wrong}"
-    )
-
-
-@app.on_message(filters.command("theory"))
-async def theory_cmd(_, message):
-    await message.reply_text(
-        "थ्योरी देखने के लिए /subjects से विषय और अध्याय चुनें।"
-    )
-
-
-@app.on_message(filters.command("quiz"))
-async def quiz_cmd(_, message):
-    await message.reply_text(
-        "अभ्यास Quiz शुरू करने के लिए /subjects से विषय और अध्याय चुनें।"
-    )
-
-
-# ---------------------------------------------------------
-# STARTUP
-# ---------------------------------------------------------
-async def main():
-    init_db()
-    await app.start()
-
-    # Telegram ke slash-command menu (/) mein commands register karein.
-    command_list = [
-        BotCommand("start", "बॉट शुरू करें"),
-        BotCommand("help", "सभी कमांड और उनका उपयोग देखें"),
-        BotCommand("commands", "सभी कमांड की सूची देखें"),
-        BotCommand("subjects", "सभी विषय देखें"),
-        BotCommand("chapters", "विषय और अध्याय चुनें"),
-        BotCommand("theory", "अध्याय की थ्योरी पढ़ें"),
-        BotCommand("quiz", "अभ्यास क्विज शुरू करें"),
-        BotCommand("groupquiz", "ग्रुप में लाइव क्विज शुरू करें (Admin)"),
-        BotCommand("quizstop", "लाइव क्विज रोकें (Admin)"),
-        BotCommand("quizresult", "लाइव क्विज का रिजल्ट देखें (Admin)"),
-        BotCommand("leaderboard", "टॉप 10 रैंकिंग देखें"),
-        BotCommand("mystats", "अपना स्कोर और प्रगति देखें"),
-    ]
-    await app.set_bot_commands(command_list)
-
-    me = await app.get_me()
-    log.info("Pandey Quiz Bot started as @%s", me.username)
-    log.info("Dynamic content root: %s", get_content_root())
-    log.info("Available subjects: %s", ", ".join(CONTENT.keys()) or "none")
-    log.info("Registered %d Telegram slash commands", len(command_list))
-    log.info("Group live quiz enabled: timer auto-advances questions")
-    await asyncio.Event().wait()
-
-
-if __name__ == "__main__":
-    app.run(main())
+def main():
+init_db()
+app = Application.builder().token(BOT_TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("quiz", show_subjects))
+app.add_handler(CommandHandler("rank", show_global_leaderboard))
+app.add_handler(CommandHandler("stats", show_my_stats))
+app.add_handler(CommandHandler("stop", stop_quiz))
+app.add_handler(CallbackQueryHandler(start, pattern="^home$"))
+app.add_handler(CallbackQueryHandler(show_subjects, pattern="^menu_subjects$"))
+app.add_handler(CallbackQueryHandler(show_chapters, pattern="^subj_"))
+app.add_handler(CallbackQueryHandler(start_chapter_quiz, pattern="^chap_"))
+app.add_handler(CallbackQueryHandler(show_global_leaderboard, pattern="^menu_leaderboard$"))
+app.add_handler(CallbackQueryHandler(show_subject_leaderboard, pattern="^subrank_"))
+app.add_handler(CallbackQueryHandler(show_my_stats, pattern="^menu_mystats$"))
+app.add_handler(PollAnswerHandler(handle_poll_answer))
+print("✅ PandeyQuizBot (Chapter-Wise + Ranking) is running...")
+app.run_polling(allowed_updates=Update.ALL_TYPES)
+if name == "main":
+main()
