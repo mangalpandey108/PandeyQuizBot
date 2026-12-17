@@ -1,4 +1,9 @@
 import os
+if os.path.exists(".env"):
+    with open(".env") as f:
+        for line in f:
+            if line.strip().startswith("BOT_TOKEN="):
+                os.environ["BOT_TOKEN"] = line.strip().split("=", 1)[1].strip().strip('"').strip("'")
 import json
 import sqlite3
 import asyncio
